@@ -31,7 +31,7 @@
   <div class="sidebar-backdrop hidden" id="sidebar-backdrop"></div>
 
   <aside class="sidebar" id="home-sidebar">
-    <h3>Playlist Drawer</h3>
+    <h3>Playlist drawer</h3>
 
     <div class="sidebar-tabs" role="tablist" aria-label="Playlist sources">
       <button id="recent-tab" class="sidebar-tab active" type="button" role="tab" aria-selected="true" aria-controls="recent-panel" data-target="recent-panel">
@@ -96,24 +96,19 @@
         <img class="hero-logo" src="/design/VM_Logo.png" alt="VinylMatch" width="900" height="600" fetchpriority="high" decoding="async" />
       </div>
       <div class="hero-content">
-        <h1 id="home-hero-title">TURN SPOTIFY PLAYLISTS<br>INTO RECORDS WORTH OWNING.</h1>
+        <h1 id="home-hero-title">Match Spotify playlists<br>to Discogs releases</h1>
         <p class="hero-lede">
-          Drop a Spotify playlist. VinylMatch cross-references every track on Discogs and returns pressing info with store-ready buy links &mdash; instantly.
+          VinylMatch searches Discogs for the release of each track and adds search links for record shops.
         </p>
-
-
       </div>
     </section>
 
     <section class="paste-panel" aria-labelledby="paste-heading">
       <div class="paste-panel__header">
-        <div>
-          <h2 id="paste-heading">Paste your Spotify playlist link</h2>
-        </div>
-        <p class="badge">Discogs + store links</p>
+        <h2 id="paste-heading">Paste your Spotify playlist link</h2>
       </div>
 
-      <p class="help">Enter a Spotify playlist URL or 22-character playlist ID, then hit "Use link". Official Spotify playlists require a direct URL.</p>
+      <p class="help">A 22-character playlist ID also works. Official Spotify playlists require a direct URL.</p>
 
       <div class="input-row">
         <label class="sr-only" for="playlist-url">Spotify playlist URL</label>
@@ -123,10 +118,7 @@
         </div>
       </div>
 
-      <div class="signal-row">
-        <p class="signal-tip">TIP: USE THE PLAYLIST DRAWER TO INSTANTLY LOAD RECENT OR POPULAR PLAYLISTS.</p>
-        <p id="home-status" class="status-message hidden" role="status" aria-live="polite"></p>
-      </div>
+      <p id="home-status" class="status-message hidden" role="status" aria-live="polite"></p>
     </section>
   </main>
 </div>

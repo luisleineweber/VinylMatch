@@ -126,7 +126,6 @@ const POPULAR_PLAYLISTS = [
     {
         id: "37i9dQZF1DXcBWIGoYBM5M",
         name: "Today's Top Hits",
-        description: "Spotify's current chart hits",
         owner: "Spotify",
         trackCount: 50,
         coverUrl: "https://charts-images.scdn.co/assets/locale_en/regional/daily/region_global_large.jpg",
@@ -134,7 +133,6 @@ const POPULAR_PLAYLISTS = [
     {
         id: "37i9dQZF1DX4JAvHpjipBk",
         name: "Rock Classics",
-        description: "Timeless rock favorites",
         owner: "Spotify",
         trackCount: 100,
         coverUrl: "https://i.scdn.co/image/ab67706f00000002ca7be4aa69664d1d2b9eb12b",
@@ -159,10 +157,6 @@ function renderPopular() {
             owner: item.owner,
             trackCount: item.trackCount,
         });
-        const meta = document.createElement("p");
-        meta.className = "sidebar-hint";
-        meta.textContent = item.description || "Popular playlist";
-        card.appendChild(meta);
         card.addEventListener("click", (event) => {
             event.preventDefault();
             loadPlaylistAndNavigate(item.id, { title: item.name });
