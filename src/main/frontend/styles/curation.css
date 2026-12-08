@@ -144,30 +144,6 @@ body {
     letter-spacing: -0.01em;
 }
 
-.curation-hero-note {
-    margin: 0;
-    font-size: 12px;
-    color: var(--cur-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-}
-
-.hero-badge {
-    border: clamp(2px, 0.4vw, 3px) solid var(--cur-border);
-    background: var(--cur-accent);
-    color: #0a0a0a;
-    padding: 6px 10px;
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    white-space: nowrap;
-}
-
-:root[data-theme="dark"] .hero-badge {
-    color: #f5f5f0;
-}
-
 .curation-intro {
     display: block;
 }

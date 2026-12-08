@@ -407,8 +407,8 @@ function updateTokenHintText() {
         return;
     }
     hint.textContent = readStoredDiscogsToken()
-        ? "Token locally stored in this browser. Remove it with Disconnect."
-        : "The token is stored locally in this browser on this device.";
+        ? "Only this browser stores the token. Disconnect removes it."
+        : "Only this browser stores the token.";
 }
 
 export function scheduleLibraryRefresh(delay = 300, state) {
