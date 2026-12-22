@@ -3,53 +3,70 @@ package com.hctamlyniv;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hctamlyniv.curation.CuratedLinkStore;
 import com.hctamlyniv.curation.RedisCuratedLinkStore;
+import com.hctamlyniv.discogs.DiscogsAlbumMatcher;
 import com.hctamlyniv.discogs.DiscogsApiClient;
 import com.hctamlyniv.discogs.DiscogsCatalog;
 import com.hctamlyniv.discogs.DiscogsCacheStore;
 import com.hctamlyniv.discogs.DiscogsNormalizer;
 import com.hctamlyniv.discogs.DiscogsUrlUtils;
+import com.hctamlyniv.discogs.model.AlbumQuery;
 import com.hctamlyniv.discogs.model.CurationCandidate;
 import com.hctamlyniv.discogs.model.CuratedLink;
 import com.hctamlyniv.discogs.model.DiscogsProfile;
 import com.hctamlyniv.discogs.model.DiscogsMatch;
+import com.hctamlyniv.discogs.model.DiscogsRef;
 import com.hctamlyniv.discogs.model.LibraryFlags;
+import com.hctamlyniv.discogs.model.LibraryIds;
 import com.hctamlyniv.discogs.model.WishlistResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.net.http.HttpClient;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Discogs service facade: caching + progressive matching + optional API features (profile/wishlist).
+ * Discogs service facade: caching + vinyl matching + optional API features (profile/wishlist).
  */
 public class DiscogsService {
 
     private static final Logger log = LoggerFactory.getLogger(DiscogsService.class);
-    private static final int TRANSIENT_RETRY_LIMIT = 3;
-    private static final long TRANSIENT_RETRY_BASE_DELAY_MS = 450L;
+    private static final Duration VINYL_MAX_AGE = Duration.ofDays(90);
+    private static final Duration MISSING_MAX_AGE = Duration.ofDays(14);
+    private static final int PERMIT_WAIT_SECONDS = 5;
+    private static final int OTHER_LOOKUP_WAIT_SECONDS = 15;
     private static final int MAX_PROVIDER_CONCURRENCY = envInt("DISCOGS_PROVIDER_CONCURRENCY", 6);
     private static final Semaphore PROVIDER_PERMITS = new Semaphore(MAX_PROVIDER_CONCURRENCY, true);
     private static final AtomicInteger ACTIVE_PROVIDER_CALLS = new AtomicInteger();
 
-    private final ObjectMapper mapper;
+    /** One store for all services: separate copies would overwrite each other's cache file. */
+    private static final class SharedCache {
+        private static final DiscogsCacheStore STORE = load(new DiscogsCacheStore(new ObjectMapper()));
+    }
+
     private final DiscogsCacheStore cacheStore;
     private final CuratedLinkStore curatedLinkStore;
 
     private final String userAgent;
     private final DiscogsApiClient apiClient;
     private final DiscogsCatalog catalog;
+    private final DiscogsAlbumMatcher matcher;
 
     public DiscogsService(String token, String userAgent) {
-        this(token, null, userAgent, null, null, null);
+        this(token, null, userAgent, null, null, (Path) null);
     }
 
     public DiscogsService(String token, String userAgent, Path cacheDir) {
@@ -57,14 +74,24 @@ public class DiscogsService {
     }
 
     public DiscogsService(String token, String tokenSecret, String userAgent, String consumerKey, String consumerSecret) {
-        this(token, tokenSecret, userAgent, consumerKey, consumerSecret, null);
+        this(token, tokenSecret, userAgent, consumerKey, consumerSecret, (Path) null);
     }
 
     public DiscogsService(String token, String tokenSecret, String userAgent, String consumerKey, String consumerSecret, Path cacheDir) {
+        this(token, tokenSecret, userAgent, consumerKey, consumerSecret,
+                cacheDir == null ? SharedCache.STORE : load(new DiscogsCacheStore(cacheDir, new ObjectMapper())));
+    }
+
+    DiscogsService(String token, String userAgent, DiscogsCacheStore cacheStore) {
+        this(token, null, userAgent, null, null, cacheStore);
+    }
+
+    private DiscogsService(String token, String tokenSecret, String userAgent, String consumerKey, String consumerSecret,
+                           DiscogsCacheStore cacheStore) {
         this.userAgent = (userAgent == null || userAgent.isBlank()) ? "VinylMatch/1.0" : userAgent;
 
-        this.mapper = new ObjectMapper();
-        this.cacheStore = (cacheDir == null) ? new DiscogsCacheStore(mapper) : new DiscogsCacheStore(cacheDir, mapper);
+        ObjectMapper mapper = new ObjectMapper();
+        this.cacheStore = cacheStore;
         this.curatedLinkStore = new RedisCuratedLinkStore(mapper);
 
         HttpClient http = HttpClient.newBuilder()
@@ -72,53 +99,81 @@ public class DiscogsService {
                 .build();
         this.apiClient = new DiscogsApiClient(http, mapper, token, this.userAgent, null, consumerKey, consumerSecret, tokenSecret);
         this.catalog = new DiscogsCatalog(apiClient);
+        this.matcher = new DiscogsAlbumMatcher(apiClient::searchReleases);
+    }
 
-        cacheStore.load();
+    private static DiscogsCacheStore load(DiscogsCacheStore store) {
+        store.load();
+        return store;
     }
 
     public DiscogsCatalog catalog() {
         return catalog;
     }
 
-    public Optional<String> peekCachedUri(String artist, String album, Integer releaseYear, String barcode) {
-        return cacheStore.peekCachedUri(artist, album, releaseYear, barcode);
+    /** Returns a saved answer without a Discogs request. Entries that need a new check are left out. */
+    public Optional<DiscogsMatch> peekCachedMatch(AlbumQuery query) {
+        Optional<String> curated = curatedUrl(query);
+        if (curated.isPresent()) return curated.map(DiscogsMatch::curated);
+        return cacheStore.peekCachedMatch(query.artist(), query.album(), query.year(), query.barcode())
+                .filter(this::isCurrent)
+                .or(() -> cacheStore.peekCachedMatch(query.artist(), query.album(), query.year(), null).filter(this::isCurrent));
     }
 
-    public Optional<DiscogsMatch> peekCachedMatch(String artist, String album, Integer releaseYear, String barcode) {
-        return cacheStore.peekCachedMatch(artist, album, releaseYear, barcode);
+    public DiscogsMatch findAlbumMatch(AlbumQuery query) {
+        return findAlbumMatches(List.of(query)).get(0);
     }
 
-    public Optional<String> findAlbumUri(String artist, String album, Integer releaseYear) {
-        return findAlbumUri(artist, album, releaseYear, null, null);
+    /** Returns one match per query, in the same order. Albums that Discogs could not answer are UNAVAILABLE. */
+    public List<DiscogsMatch> findAlbumMatches(List<AlbumQuery> queries) {
+        Map<AlbumQuery, CompletableFuture<DiscogsMatch>> answers = new LinkedHashMap<>();
+        Map<AlbumQuery, CompletableFuture<DiscogsMatch>> mine = new LinkedHashMap<>();
+        for (AlbumQuery query : queries) {
+            if (answers.containsKey(query)) continue;
+            Optional<DiscogsMatch> known = peekCachedMatch(query);
+            if (known.isEmpty() && !apiClient.isConfigured()) {
+                known = Optional.of(new DiscogsMatch(searchUrl(query), DiscogsMatch.NOT_CONNECTED, "NONE", "DISCOGS_SEARCH",
+                        "Connect Discogs to check this album.", false));
+            }
+            if (known.isPresent()) {
+                answers.put(query, CompletableFuture.completedFuture(known.get()));
+                continue;
+            }
+            CompletableFuture<DiscogsMatch> own = new CompletableFuture<>();
+            CompletableFuture<DiscogsMatch> running = cacheStore.runningLookups().putIfAbsent(cacheKey(query), own);
+            answers.put(query, running == null ? own : running);
+            if (running == null) mine.put(query, own);
+        }
+        // Own lookups finish before the wait for others starts, so two requests cannot block each other.
+        if (!mine.isEmpty()) lookUp(mine);
+        return queries.stream().map(query -> await(answers.get(query), query)).toList();
     }
 
-    public Optional<String> findAlbumUri(String artist, String album, Integer releaseYear, String trackTitle) {
-        return findAlbumUri(artist, album, releaseYear, trackTitle, null);
-    }
-
-    public Optional<String> findAlbumUri(String artist, String album, Integer releaseYear, String trackTitle, String barcode) {
-        return findAlbumMatch(artist, album, releaseYear, trackTitle, barcode).map(DiscogsMatch::url);
-    }
-
-    public Optional<DiscogsMatch> findAlbumMatch(String artist, String album, Integer releaseYear, String trackTitle, String barcode) {
+    private void lookUp(Map<AlbumQuery, CompletableFuture<DiscogsMatch>> open) {
         boolean acquired = false;
         try {
-            acquired = PROVIDER_PERMITS.tryAcquire(250, TimeUnit.MILLISECONDS);
-            if (!acquired) {
-                return Optional.of(searchOnlyMatch(
-                    DiscogsUrlUtils.buildWebSearchUrl(artist, album, releaseYear),
-                    "Discogs capacity is temporarily saturated; review the search results manually."
-                ));
-            }
+            acquired = PROVIDER_PERMITS.tryAcquire(PERMIT_WAIT_SECONDS, TimeUnit.SECONDS);
+            if (!acquired) return;
             ACTIVE_PROVIDER_CALLS.incrementAndGet();
-            return findAlbumMatchInternal(artist, album, releaseYear, trackTitle, barcode);
+            matcher.matchAll(List.copyOf(open.keySet()), (query, found) -> {
+                DiscogsMatch match = found
+                        .orElseGet(() -> searchOnly(searchUrl(query), "Discogs has no entry with this artist and title."))
+                        .checkedAt(System.currentTimeMillis());
+                cacheStore.putResult(cacheKey(query), match, query.barcode());
+                open.get(query).complete(match);
+            });
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return Optional.of(searchOnlyMatch(
-                DiscogsUrlUtils.buildWebSearchUrl(artist, album, releaseYear),
-                "The Discogs lookup was interrupted; review the search results manually."
-            ));
+        } catch (IOException e) {
+            long unanswered = open.values().stream().filter(answer -> !answer.isDone()).count();
+            log.warn("Discogs lookup stopped with {} of {} albums open: {}", unanswered, open.size(), e.getMessage());
         } finally {
+            boolean answered = open.values().stream().anyMatch(CompletableFuture::isDone);
+            open.forEach((query, answer) -> {
+                answer.complete(unavailable(searchUrl(query)));
+                cacheStore.runningLookups().remove(cacheKey(query), answer);
+            });
+            if (answered) cacheStore.persistAlbumCache();
             if (acquired) {
                 ACTIVE_PROVIDER_CALLS.decrementAndGet();
                 PROVIDER_PERMITS.release();
@@ -126,149 +181,32 @@ public class DiscogsService {
         }
     }
 
-    private Optional<DiscogsMatch> findAlbumMatchInternal(String artist, String album, Integer releaseYear, String trackTitle, String barcode) {
-        final String origArtist = DiscogsNormalizer.extractPrimaryArtist(artist);
-        final String origAlbum = album == null ? null : album.trim();
-        final String origTrack = trackTitle == null ? null : trackTitle.trim();
-        final Integer year = releaseYear;
-        final String cacheKey = cacheStore.buildCacheKey(origArtist, origAlbum, year);
-        final String normalizedKey = CuratedLinkStore.normalizeKey(origArtist, origAlbum, year);
-
-        Optional<CuratedLink> curatedLink = curatedLinkStore.find(normalizedKey);
-        if (curatedLink.isPresent() && curatedLink.get().url() != null) {
-            return Optional.of(curatedMatch(curatedLink.get().url()));
+    private static DiscogsMatch await(CompletableFuture<DiscogsMatch> answer, AlbumQuery query) {
+        try {
+            return answer.get(OTHER_LOOKUP_WAIT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (TimeoutException e) {
+            log.debug("Another lookup of the same album is still running");
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("Lookups never complete with an error", e);
         }
-        
-        if (barcode != null && !barcode.isBlank()) {
-            curatedLink = curatedLinkStore.findByBarcode(barcode);
-            if (curatedLink.isPresent() && curatedLink.get().url() != null) {
-                return Optional.of(curatedMatch(curatedLink.get().url()));
-            }
-        }
+        return unavailable(searchUrl(query));
+    }
 
-        Optional<String> curated = cacheStore.findCuratedLink(cacheKey, barcode);
-        if (curated.isPresent() && isCacheFinalResult(curated.get())) {
-            return Optional.of(curatedMatch(curated.get()));
-        }
+    private static String searchUrl(AlbumQuery query) {
+        return DiscogsUrlUtils.buildWebSearchUrl(query.artist(), DiscogsNormalizer.coreTitle(query.album()));
+    }
 
-        if (barcode != null && !barcode.isBlank()) {
-            Optional<DiscogsMatch> cachedByBarcode = cacheStore.peekCachedMatch(null, null, null, barcode);
-            if (cachedByBarcode.isPresent() && isCacheFinalResult(cachedByBarcode.get())) {
-                return cachedByBarcode;
-            }
-            if (apiClient.isConfigured()) {
-                try {
-                    Optional<String> byCode = apiClient.searchByBarcode(barcode);
-                    if (byCode.isPresent()) {
-                        DiscogsMatch match = new DiscogsMatch(
-                                byCode.get(), "EXACT_RELEASE", "HIGH", "BARCODE",
-                                "Discogs returned a release for the album barcode.", false);
-                        cacheStore.rememberResult(cacheKey, match, barcode);
-                        return Optional.of(match);
-                    }
-                } catch (Exception e) {
-                    log.debug("Discogs barcode lookup failed: {}", e.getMessage());
-                }
-            }
-        }
+    private Optional<String> curatedUrl(AlbumQuery query) {
+        return curatedLinkStore.find(CuratedLinkStore.normalizeKey(query.artist(), query.album(), query.year()))
+                .or(() -> curatedLinkStore.findByBarcode(query.barcode()))
+                .map(CuratedLink::url)
+                .or(() -> cacheStore.findCuratedLink(cacheKey(query), query.barcode()));
+    }
 
-        Optional<DiscogsMatch> cached = cacheStore.peekCachedMatch(origArtist, origAlbum, year, null);
-        if (cached.isPresent() && isCacheFinalResult(cached.get())) {
-            return cached;
-        }
-
-        // No token: provide a safe Discogs web search URL as fallback.
-        if (!apiClient.isConfigured()) {
-            String fallback = DiscogsUrlUtils.buildWebSearchUrl(
-                    DiscogsNormalizer.normalizeArtistLevel(origArtist, DiscogsNormalizer.NormLevel.HEAVY),
-                    origAlbum,
-                    year
-            );
-            DiscogsMatch match = searchOnlyMatch(fallback, "No Discogs API token is configured; open the search results and choose a release.");
-            cacheStore.rememberResult(cacheKey, match, barcode);
-            return Optional.of(match);
-        }
-
-        int attempt = 0;
-        while (true) {
-            try {
-                Optional<String> result;
-
-                String artistStrict = DiscogsNormalizer.normalizeArtistLevel(origArtist, DiscogsNormalizer.NormLevel.HEAVY);
-
-                // Pass A: free-text q search (raw album)
-                String q1 = ((artistStrict != null) ? artistStrict : "") + " " + ((origAlbum != null) ? origAlbum : "");
-                result = apiClient.searchOnceQ(q1, year, artistStrict, origAlbum);
-                if (result.isPresent()) {
-                    DiscogsMatch match = exactCatalogMatch(result.get(), "Discogs matched the normalized artist, album, and year.");
-                    cacheStore.rememberResult(cacheKey, match, barcode);
-                    return Optional.of(match);
-                }
-
-                // Pass B: free-text q search (lightly normalized album)
-                String lightAlbum = DiscogsNormalizer.normalizeTitleLevel(origAlbum, DiscogsNormalizer.NormLevel.LIGHT);
-                String q2 = ((artistStrict != null) ? artistStrict : "") + " " + ((lightAlbum != null) ? lightAlbum : "");
-                result = apiClient.searchOnceQ(q2, year, artistStrict, origAlbum);
-                if (result.isPresent()) {
-                    DiscogsMatch match = exactCatalogMatch(result.get(), "Discogs matched the artist and a normalized album title.");
-                    cacheStore.rememberResult(cacheKey, match, barcode);
-                    return Optional.of(match);
-                }
-
-                // Structured fallbacks (master preferred)
-                result = apiClient.searchOnce(artistStrict, origAlbum, year, origTrack, true);
-                if (result.isPresent()) {
-                    DiscogsMatch match = likelyMatch(result.get(), "Discogs matched artist, album, year, and track metadata.");
-                    cacheStore.rememberResult(cacheKey, match, barcode); return Optional.of(match);
-                }
-
-                result = apiClient.searchOnce(artistStrict, origAlbum, year, origTrack, false);
-                if (result.isPresent()) {
-                    DiscogsMatch match = likelyMatch(result.get(), "Discogs matched artist, album, year, and track metadata.");
-                    cacheStore.rememberResult(cacheKey, match, barcode); return Optional.of(match);
-                }
-
-                result = apiClient.searchOnce(artistStrict, origAlbum, null, origTrack, true);
-                if (result.isPresent()) {
-                    DiscogsMatch match = likelyMatch(result.get(), "Discogs matched artist, album, and track metadata without a year constraint.");
-                    cacheStore.rememberResult(cacheKey, match, barcode); return Optional.of(match);
-                }
-
-                result = apiClient.searchOnce(artistStrict, origAlbum, null, origTrack, false);
-                if (result.isPresent()) {
-                    DiscogsMatch match = likelyMatch(result.get(), "Discogs matched artist, album, and track metadata without a year constraint.");
-                    cacheStore.rememberResult(cacheKey, match, barcode); return Optional.of(match);
-                }
-
-                String fallback = DiscogsUrlUtils.buildWebSearchUrl(artistStrict, origAlbum, year);
-                DiscogsMatch match = searchOnlyMatch(fallback, "No reliable Discogs entry was found; review the search results manually.");
-                cacheStore.rememberResult(cacheKey, match, barcode);
-                return Optional.of(match);
-            } catch (Exception e) {
-                boolean transientError = isTransientDiscogsError(e);
-                if (transientError && attempt < TRANSIENT_RETRY_LIMIT) {
-                    attempt++;
-                    sleepBackoff(attempt);
-                    continue;
-                }
-
-                String fallback = DiscogsUrlUtils.buildWebSearchUrl(
-                        DiscogsNormalizer.normalizeArtistLevel(artist, DiscogsNormalizer.NormLevel.HEAVY),
-                        album,
-                        releaseYear
-                );
-
-                if (!transientError) {
-                    cacheStore.rememberResult(cacheKey, searchOnlyMatch(fallback,
-                            "The Discogs lookup failed; review the search results manually."), barcode);
-                } else {
-                    log.debug("Discogs transient error for {} after {} retries; returning uncached fallback", cacheKey, attempt);
-                }
-                return Optional.of(searchOnlyMatch(fallback, transientError
-                        ? "Discogs is temporarily unavailable; review the search results manually."
-                        : "The Discogs lookup failed; review the search results manually."));
-            }
-        }
+    private String cacheKey(AlbumQuery query) {
+        return cacheStore.buildCacheKey(query.artist(), query.album(), query.year());
     }
 
     public static Map<String, Integer> providerStatus() {
@@ -296,16 +234,14 @@ public class DiscogsService {
         return apiClient.fetchWishlist(username, page, perPage);
     }
 
-    public Map<Integer, LibraryFlags> lookupLibraryFlags(String username, Set<Integer> releaseIds) {
-        Map<Integer, LibraryFlags> result = new HashMap<>();
-        if (releaseIds == null || releaseIds.isEmpty()) {
-            return result;
-        }
-        Set<Integer> wishlistIds = apiClient.fetchWishlistReleaseIds(username, 100);
-        Set<Integer> collectionIds = apiClient.fetchCollectionReleaseIds(username, 100);
-        for (Integer id : releaseIds) {
-            if (id == null) continue;
-            result.put(id, new LibraryFlags(wishlistIds.contains(id), collectionIds.contains(id)));
+    /** Owning or wanting any pressing of an album counts for its master. */
+    public Map<DiscogsRef, LibraryFlags> lookupLibraryFlags(String username, Set<DiscogsRef> refs) {
+        if (refs.isEmpty()) return Map.of();
+        LibraryIds wanted = apiClient.fetchWantlistIds(username);
+        LibraryIds owned = apiClient.fetchCollectionIds(username);
+        Map<DiscogsRef, LibraryFlags> result = new HashMap<>();
+        for (DiscogsRef ref : refs) {
+            result.put(ref, new LibraryFlags(wanted.contains(ref), owned.contains(ref)));
         }
         return result;
     }
@@ -337,90 +273,30 @@ public class DiscogsService {
         return apiClient.addToWantlist(username, releaseId);
     }
 
-    public java.util.List<CurationCandidate> fetchCurationCandidates(String artist, String album, Integer releaseYear, String trackTitle, int limit)
+    public java.util.List<CurationCandidate> fetchCurationCandidates(String artist, String album, int limit)
             throws java.io.IOException, InterruptedException {
-        return apiClient.fetchCurationCandidates(artist, album, releaseYear, trackTitle, limit);
+        return apiClient.fetchCurationCandidates(artist, album, limit);
     }
 
     public CuratedLink saveCuratedLink(String artist, String album, Integer releaseYear, String trackTitle, String barcode, String url, String thumb) {
-        String cacheKey = cacheStore.buildCacheKey(
-                DiscogsNormalizer.extractPrimaryArtist(artist),
-                album == null ? null : album.trim(),
-                releaseYear
-        );
+        String cacheKey = cacheStore.buildCacheKey(artist, album, releaseYear);
         return cacheStore.saveCuratedLink(cacheKey, artist, album, releaseYear, trackTitle, barcode, url, thumb);
     }
 
-    private static boolean isTransientDiscogsError(Throwable throwable) {
-        Throwable current = throwable;
-        while (current != null) {
-            String message = current.getMessage();
-            if (message != null && message.startsWith("discogs_transient_status:")) {
-                return true;
-            }
-            current = current.getCause();
-        }
-        return false;
+    /** Vinyl answers stay valid for a long time. A missing pressing is checked again, because reissues appear. */
+    boolean isCurrent(DiscogsMatch match) {
+        if ("MANUAL_CURATION".equals(match.source())) return true;
+        if (match.checkedAt() == null) return false;
+        Duration maxAge = match.vinylFormatConfirmed() ? VINYL_MAX_AGE : MISSING_MAX_AGE;
+        return System.currentTimeMillis() - match.checkedAt() < maxAge.toMillis();
     }
 
-    private static void sleepBackoff(int attempt) {
-        long delay = TRANSIENT_RETRY_BASE_DELAY_MS * Math.max(1, attempt);
-        try {
-            Thread.sleep(delay);
-        } catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
-        }
+    private static DiscogsMatch searchOnly(String url, String reason) {
+        return new DiscogsMatch(url, DiscogsMatch.SEARCH_ONLY, "LOW", "DISCOGS_SEARCH", reason, false);
     }
 
-    private boolean isCacheFinalResult(String url) {
-        if (url == null || url.isBlank()) {
-            return false;
-        }
-        if (!apiClient.isConfigured()) {
-            return true;
-        }
-        return !isSearchFallbackUrl(url);
-    }
-
-    boolean isCacheFinalResult(DiscogsMatch match) {
-        if (match == null || !isCacheFinalResult(match.url())) {
-            return false;
-        }
-        // URL-only cache entries predate provenance and must be rechecked when the API is available.
-        return !apiClient.isConfigured() || !"LEGACY_CACHE".equalsIgnoreCase(match.source());
-    }
-
-    private static boolean isSearchFallbackUrl(String url) {
-        return url != null && url.toLowerCase().contains("/search");
-    }
-
-    private static DiscogsMatch curatedMatch(String url) {
-        return new DiscogsMatch(
-                url,
-                url != null && url.toLowerCase().contains("/master/") ? "EXACT_MASTER" : "EXACT_RELEASE",
-                "HIGH",
-                "MANUAL_CURATION",
-                "A VinylMatch curator selected this Discogs entry.",
-                false
-        );
-    }
-
-    private static DiscogsMatch exactCatalogMatch(String url, String reason) {
-        return new DiscogsMatch(
-                url,
-                url != null && url.toLowerCase().contains("/master/") ? "EXACT_MASTER" : "EXACT_RELEASE",
-                "HIGH",
-                "DISCOGS_CATALOG",
-                reason,
-                false
-        );
-    }
-
-    private static DiscogsMatch likelyMatch(String url, String reason) {
-        return new DiscogsMatch(url, "LIKELY_MATCH", "MEDIUM", "DISCOGS_CATALOG", reason, false);
-    }
-
-    private static DiscogsMatch searchOnlyMatch(String url, String reason) {
-        return new DiscogsMatch(url, "SEARCH_ONLY", "LOW", "DISCOGS_SEARCH", reason, false);
+    private static DiscogsMatch unavailable(String url) {
+        return new DiscogsMatch(url, DiscogsMatch.UNAVAILABLE, "NONE", "DISCOGS_SEARCH",
+                "Discogs is busy. This album was not checked yet.", false);
     }
 }

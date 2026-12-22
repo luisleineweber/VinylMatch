@@ -5,7 +5,6 @@ import Server.cache.PlaylistCache;
 import Server.http.ApiFilters;
 import Server.http.HttpUtils;
 import Server.http.StaticFileHandler;
-import Server.routes.AlbumRoutes;
 import Server.routes.AuthRoutes;
 import Server.routes.ConfigRoutes;
 import Server.routes.DiscogsRoutes;
@@ -65,10 +64,6 @@ public class ApiServer {
 
         ConfigRoutes configRoutes = new ConfigRoutes();
         configRoutes.register(server);
-
-        // Register album routes
-        AlbumRoutes albumRoutes = new AlbumRoutes();
-        albumRoutes.register(server);
 
         // Register health check endpoints
         HealthRoutes healthRoutes = new HealthRoutes();

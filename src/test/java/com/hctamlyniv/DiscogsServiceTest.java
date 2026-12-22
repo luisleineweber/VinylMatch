@@ -1,11 +1,15 @@
 package com.hctamlyniv;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.hctamlyniv.discogs.DiscogsCacheStore;
+import com.hctamlyniv.discogs.model.AlbumQuery;
 import com.hctamlyniv.discogs.model.CuratedLink;
 import com.hctamlyniv.discogs.model.DiscogsMatch;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -28,11 +32,10 @@ class DiscogsServiceTest {
         );
         assertNotNull(link);
 
-        assertEquals(
-                "https://www.discogs.com/release/123-test",
-                service.findAlbumUri("Daft Punk", "Discovery", 2001, "One More Time", "barcode-1").orElse(null)
-        );
-        DiscogsMatch match = service.findAlbumMatch("Daft Punk", "Discovery", 2001, "One More Time", "barcode-1").orElseThrow();
+        AlbumQuery query = new AlbumQuery("Daft Punk", "Discovery", 2001, "album", "barcode-1");
+        DiscogsMatch match = service.findAlbumMatch(query);
+        assertEquals("https://www.discogs.com/release/123-test", match.url());
+        assertEquals(match, service.peekCachedMatch(query).orElseThrow());
         assertEquals("EXACT_RELEASE", match.matchType());
         assertEquals("HIGH", match.confidence());
         assertEquals("MANUAL_CURATION", match.source());
@@ -41,50 +44,50 @@ class DiscogsServiceTest {
     @Test
     void returnsFallbackWebSearchWithoutToken() {
         DiscogsService service = new DiscogsService(null, "VinylMatch/Test", tempDir);
-        String url = service.findAlbumUri("Daft Punk", "Discovery", 2001).orElse(null);
-        assertNotNull(url);
-        assertTrue(url.contains("discogs.com/search"));
-        DiscogsMatch match = service.findAlbumMatch("Daft Punk", "Discovery", 2001, null, null).orElseThrow();
-        assertEquals("SEARCH_ONLY", match.matchType());
-        assertEquals("LOW", match.confidence());
+        AlbumQuery query = new AlbumQuery("Daft Punk", "Discovery", 2001);
+        DiscogsMatch match = service.findAlbumMatch(query);
+        assertTrue(match.url().contains("discogs.com/search"));
+        assertTrue(service.peekCachedMatch(query).isEmpty(), "A missing token is not a match result");
+        assertEquals(DiscogsMatch.NOT_CONNECTED, match.matchType());
         assertFalse(match.reason().isBlank());
     }
 
     @Test
-    void cachesFallbackByBarcode() {
+    void answersABatchInOrderAndKeepsDuplicates() {
         DiscogsService service = new DiscogsService(null, "VinylMatch/Test", tempDir);
-        String first = service.findAlbumUri("Daft Punk", "Discovery", 2001, "One More Time", "123456789").orElse(null);
-        assertNotNull(first);
-
-        // Different query, same barcode should hit barcode cache and return quickly
-        String second = service.findAlbumUri("Other", "Other", null, null, "123456789").orElse(null);
-        assertEquals(first, second);
+        service.saveCuratedLink("Adele", "21", 2011, null, null, "https://www.discogs.com/release/5-test", null);
+        AlbumQuery unknown = new AlbumQuery("Prince", "1999", 1982);
+        AlbumQuery known = new AlbumQuery("Adele", "21", 2011);
+        assertEquals(java.util.List.of(DiscogsMatch.NOT_CONNECTED, "EXACT_RELEASE", DiscogsMatch.NOT_CONNECTED),
+                service.findAlbumMatches(java.util.List.of(unknown, known, unknown)).stream().map(DiscogsMatch::matchType).toList());
     }
 
     @Test
-    void cachesFallbackByArtistAlbumYear() {
-        DiscogsService service = new DiscogsService(null, "VinylMatch/Test", tempDir);
-        String first = service.findAlbumUri("AC/DC", "Back In Black", 1980).orElse(null);
-        assertNotNull(first);
-        String second = service.findAlbumUri("AC/DC", "Back In Black", 1980).orElse(null);
-        assertEquals(first, second);
+    void waitsForARunningLookupOfTheSameAlbum() throws Exception {
+        DiscogsCacheStore store = new DiscogsCacheStore(tempDir, new ObjectMapper());
+        DiscogsService service = new DiscogsService("token", "VinylMatch/Test", store);
+        var other = new java.util.concurrent.CompletableFuture<DiscogsMatch>();
+        store.runningLookups().put(store.buildCacheKey("Prince", "1999", 1982), other);
+        DiscogsMatch answer = DiscogsMatch.curated("https://www.discogs.com/master/10");
+        other.completeAsync(() -> answer, java.util.concurrent.CompletableFuture.delayedExecutor(50, java.util.concurrent.TimeUnit.MILLISECONDS));
+        assertEquals(answer, service.findAlbumMatch(new AlbumQuery("Prince", "1999", 1982)));
     }
 
     @Test
-    void rechecksLegacyCacheEntriesWhenDiscogsApiIsConfigured() {
+    void rechecksLegacyEntriesAndMissingPressingsButKeepsVinylAnswers() {
         DiscogsService service = new DiscogsService("token", "VinylMatch/Test", tempDir);
-        DiscogsMatch legacy = DiscogsMatch.legacyCache("https://www.discogs.com/release/99-test");
-        DiscogsMatch verified = new DiscogsMatch(
-                "https://www.discogs.com/release/100-test",
-                "EXACT_RELEASE",
-                "HIGH",
-                "DISCOGS_CATALOG",
-                "Verified catalog match.",
-                false
-        );
+        String url = "https://www.discogs.com/release/100-test";
+        long now = System.currentTimeMillis();
+        long monthAgo = now - Duration.ofDays(30).toMillis();
+        DiscogsMatch vinyl = new DiscogsMatch(url, "EXACT_RELEASE", "HIGH", "DISCOGS_CATALOG", "ok", true);
+        DiscogsMatch missing = new DiscogsMatch(url, DiscogsMatch.NO_VINYL, "HIGH", "DISCOGS_CATALOG", "none", false);
 
-        assertFalse(service.isCacheFinalResult(legacy));
-        assertTrue(service.isCacheFinalResult(verified));
+        assertFalse(service.isCurrent(DiscogsMatch.legacyCache(url)));
+        assertFalse(service.isCurrent(vinyl), "Entries without a vinyl lookup are checked again");
+        assertTrue(service.isCurrent(vinyl.checkedAt(monthAgo)));
+        assertTrue(service.isCurrent(missing.checkedAt(now)));
+        assertFalse(service.isCurrent(missing.checkedAt(monthAgo)));
+        assertTrue(service.isCurrent(DiscogsMatch.curated(url)));
     }
 
     @Test

@@ -6,6 +6,7 @@ import com.hctamlyniv.DiscogsService;
 import com.hctamlyniv.discogs.JevCandidateRanker;
 import com.hctamlyniv.discogs.model.CurationCandidate;
 import com.hctamlyniv.discogs.model.CuratedLink;
+import com.hctamlyniv.discogs.model.DiscogsRef;
 import com.hctamlyniv.discogs.model.LibraryFlags;
 import Server.session.DiscogsSessionStore;
 import Server.session.SpotifySessionStore;
@@ -43,8 +44,7 @@ class DiscogsRoutesTest {
     void jevRankingDoesNotVerifyOrChangeLibraryState() throws Exception {
         AtomicInteger changes = new AtomicInteger();
         DiscogsService service = new DiscogsService(null, "VinylMatch/Test", tempDir) {
-            @Override public List<CurationCandidate> fetchCurationCandidates(String artist, String album,
-                    Integer year, String trackTitle, int limit) {
+            @Override public List<CurationCandidate> fetchCurationCandidates(String artist, String album, int limit) {
                 return List.of(
                         new CurationCandidate(11, "Discovery", "Daft Punk", 2001, null, "Vinyl", null,
                                 "https://www.discogs.com/release/11"),
@@ -60,7 +60,7 @@ class DiscogsRoutesTest {
                 changes.incrementAndGet();
                 return true;
             }
-            @Override public Map<Integer, LibraryFlags> lookupLibraryFlags(String username, Set<Integer> ids) {
+            @Override public Map<DiscogsRef, LibraryFlags> lookupLibraryFlags(String username, Set<DiscogsRef> refs) {
                 changes.incrementAndGet();
                 return Map.of();
             }
@@ -94,8 +94,7 @@ class DiscogsRoutesTest {
     void disabledFeatureDoesNotCallJevOrAddJevMetadata() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         DiscogsService service = new DiscogsService(null, "VinylMatch/Test", tempDir) {
-            @Override public List<CurationCandidate> fetchCurationCandidates(String artist, String album,
-                    Integer year, String trackTitle, int limit) {
+            @Override public List<CurationCandidate> fetchCurationCandidates(String artist, String album, int limit) {
                 return List.of(new CurationCandidate(11, "Discovery", "Daft Punk", 2001,
                         null, "Vinyl", null, "https://www.discogs.com/release/11"));
             }
@@ -141,7 +140,7 @@ class DiscogsRoutesTest {
     void candidatesExposeTheStoredVersion(@TempDir Path cacheDir) throws Exception {
         DiscogsService discogs = new DiscogsService("test-token", "test-agent", cacheDir) {
             @Override
-            public List<CurationCandidate> fetchCurationCandidates(String artist, String album, Integer year, String title, int limit) {
+            public List<CurationCandidate> fetchCurationCandidates(String artist, String album, int limit) {
                 return List.of();
             }
         };

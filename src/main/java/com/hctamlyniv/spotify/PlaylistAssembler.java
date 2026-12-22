@@ -3,7 +3,7 @@ package com.hctamlyniv.spotify;
 import Server.PlaylistData;
 import Server.TrackData;
 import com.hctamlyniv.DiscogsService;
-import com.hctamlyniv.discogs.DiscogsNormalizer;
+import com.hctamlyniv.discogs.model.AlbumQuery;
 import com.hctamlyniv.discogs.model.DiscogsMatch;
 import se.michaelthelin.spotify.model_objects.specification.Album;
 import se.michaelthelin.spotify.model_objects.specification.ArtistSimplified;
@@ -137,18 +137,25 @@ public class PlaylistAssembler {
         // Barcode
         String barcode = barcodeExtractor.getOrExtractBarcode(albumId, albumDetails);
 
+        // The album artist finds the record even when the track has guests or sits on a compilation.
+        ArtistSimplified[] albumArtists = albumDetails != null ? albumDetails.getArtists()
+                : (track.getAlbum() != null ? track.getAlbum().getArtists() : null);
+        if (albumArtists == null || albumArtists.length == 0) albumArtists = track.getArtists();
+        String albumArtist = albumArtists != null && albumArtists.length > 0 ? albumArtists[0].getName() : null;
+        var type = albumDetails != null ? albumDetails.getAlbumType()
+                : (track.getAlbum() != null ? track.getAlbum().getAlbumType() : null);
+        String albumType = type == null ? null : type.getType();
+
         // Discogs match from cache only, no API call - preserve provenance for the initial render.
-        String discogsUrl = null;
         DiscogsMatch discogsMatch = null;
         if (discogsService != null) {
-            String normalizedArtist = DiscogsNormalizer.extractPrimaryArtist(artistName);
-            String normalizedAlbum = DiscogsNormalizer.normalizeForCacheKey(albumName);
-            discogsMatch = discogsService.peekCachedMatch(normalizedArtist, normalizedAlbum, releaseYear, barcode)
-                    .orElse(null);
-            discogsUrl = discogsMatch == null ? null : discogsMatch.url();
+            discogsMatch = discogsService.peekCachedMatch(new AlbumQuery(
+                    albumArtist, albumName, releaseYear, albumType, barcode)).orElse(null);
         }
+        String discogsUrl = discogsMatch == null ? null : discogsMatch.url();
 
-        return new TrackData(track.getId(), trackName, artistName, albumName, releaseYear, albumUrl, discogsUrl, discogsMatch, barcode, coverUrl);
+        return new TrackData(track.getId(), trackName, artistName, albumName, releaseYear, albumUrl, discogsUrl,
+                discogsMatch, barcode, coverUrl, albumArtist, albumType);
     }
 
     /**

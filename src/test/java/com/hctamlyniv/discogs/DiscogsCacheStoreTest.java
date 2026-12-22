@@ -24,13 +24,13 @@ class DiscogsCacheStoreTest {
         store.load();
 
         String key = store.buildCacheKey("AC/DC", "Back In Black", 1980);
-        store.rememberResult(key, "https://www.discogs.com/release/1-test", "123456");
+        store.rememberResult(key, DiscogsMatch.legacyCache("https://www.discogs.com/release/1-test"), "123456");
 
         DiscogsCacheStore reloaded = new DiscogsCacheStore(tempDir, mapper);
         reloaded.load();
 
-        assertEquals("https://www.discogs.com/release/1-test", reloaded.peekCachedUri("AC/DC", "Back In Black", 1980, null).orElse(null));
-        assertEquals("https://www.discogs.com/release/1-test", reloaded.peekCachedUri(null, null, null, "123456").orElse(null));
+        assertEquals("https://www.discogs.com/release/1-test", reloaded.peekCachedMatch("AC/DC", "Back In Black", 1980, null).orElseThrow().url());
+        assertEquals("https://www.discogs.com/release/1-test", reloaded.peekCachedMatch(null, null, null, "123456").orElseThrow().url());
         assertEquals("MANUAL_REVIEW", reloaded.peekCachedMatch("AC/DC", "Back In Black", 1980, null).orElseThrow().matchType());
     }
 
@@ -45,7 +45,7 @@ class DiscogsCacheStoreTest {
                 "HIGH",
                 "DISCOGS_CATALOG",
                 "Artist, album, and year matched.",
-                false
+                true, 7, 123, 4, true, 99L
         );
         store.rememberResult(key, match, null);
 

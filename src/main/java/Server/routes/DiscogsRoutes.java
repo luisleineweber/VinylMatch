@@ -17,11 +17,14 @@ import com.hctamlyniv.curation.CurationAuditContext;
 import com.hctamlyniv.curation.CurationVersionConflictException;
 import com.hctamlyniv.curation.CurationVersionNotFoundException;
 import com.hctamlyniv.curation.RedisCuratedLinkStore;
+import com.hctamlyniv.discogs.DiscogsUrlUtils;
+import com.hctamlyniv.discogs.model.AlbumQuery;
 import com.hctamlyniv.discogs.model.CurationCandidate;
 import com.hctamlyniv.discogs.JevCandidateRanker;
 import com.hctamlyniv.discogs.model.CuratedLink;
-import com.hctamlyniv.discogs.model.DiscogsProfile;
 import com.hctamlyniv.discogs.model.DiscogsMatch;
+import com.hctamlyniv.discogs.model.DiscogsProfile;
+import com.hctamlyniv.discogs.model.DiscogsRef;
 import com.hctamlyniv.discogs.model.LibraryFlags;
 import com.hctamlyniv.discogs.model.WishlistResult;
 import com.sun.net.httpserver.HttpExchange;
@@ -35,6 +38,7 @@ import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -145,63 +149,25 @@ public class DiscogsRoutes {
 
             DiscogsService discogs = resolveDiscogsService(exchange);
 
-            List<Map<String, Object>> results = new ArrayList<>();
-            Map<String, Optional<DiscogsMatch>> requestLookupCache = new HashMap<>();
+            List<Map<?, ?>> albums = new ArrayList<>();
             for (Object entry : tracksList) {
-                if (!(entry instanceof Map<?, ?> track)) {
-                    continue;
-                }
-                String key = HttpUtils.stringValue(track.get("key"));
-                Integer index = HttpUtils.intValue(track.get("index"));
-                String artist = HttpUtils.stringValue(track.get("artist"));
-                String album = HttpUtils.stringValue(track.get("album"));
-                Integer year = HttpUtils.intValue(track.get("releaseYear"));
-                String trackTitle = HttpUtils.stringValue(track.get("track"));
-                String barcode = HttpUtils.stringValue(track.get("barcode"));
+                if (entry instanceof Map<?, ?> album) albums.add(album);
+            }
+            List<AlbumQuery> queries = albums.stream().map(DiscogsRoutes::albumQuery)
+                    .filter(query -> query.artist() != null && query.album() != null).toList();
+            Iterator<DiscogsMatch> matches = discogs.findAlbumMatches(queries).iterator();
 
+            List<Map<String, Object>> results = new ArrayList<>();
+            for (Map<?, ?> track : albums) {
+                AlbumQuery query = albumQuery(track);
                 Map<String, Object> resultEntry = new HashMap<>();
-                if (key != null) resultEntry.put("key", key);
-                if (index != null) resultEntry.put("index", index);
-
-                if (artist == null || album == null) {
-                    resultEntry.put("url", null);
-                    resultEntry.put("matchType", "MANUAL_REVIEW");
+                resultEntry.put("key", HttpUtils.stringValue(track.get("key")));
+                if (query.artist() == null || query.album() == null) {
+                    resultEntry.put("matchType", "SEARCH_ONLY");
                     resultEntry.put("confidence", "NONE");
-                    resultEntry.put("source", "REQUEST");
-                    resultEntry.put("reason", "Artist and album metadata are required for matching.");
-                    resultEntry.put("vinylFormatConfirmed", false);
-                    resultEntry.put("cacheHit", false);
-                    results.add(resultEntry);
-                    continue;
-                }
-
-                String lookupKey = buildBatchLookupKey(artist, album, year, barcode);
-                Optional<DiscogsMatch> matchOpt;
-                boolean cacheHit;
-                if (lookupKey != null && requestLookupCache.containsKey(lookupKey)) {
-                    matchOpt = requestLookupCache.get(lookupKey);
-                    cacheHit = true;
+                    resultEntry.put("reason", "Artist and album are required for matching.");
                 } else {
-                    Optional<DiscogsMatch> cached = discogs.peekCachedMatch(artist, album, year, barcode);
-                    matchOpt = discogs.findAlbumMatch(artist, album, year, trackTitle, barcode);
-                    cacheHit = cached.isPresent()
-                            && matchOpt.isPresent()
-                            && cached.get().equals(matchOpt.get());
-                    if (lookupKey != null) {
-                        requestLookupCache.put(lookupKey, matchOpt);
-                    }
-                }
-
-                resultEntry.put("cacheHit", cacheHit);
-                if (matchOpt.isPresent()) {
-                    resultEntry.putAll(matchOpt.get().asMap());
-                } else {
-                    resultEntry.put("url", null);
-                    resultEntry.put("matchType", "MANUAL_REVIEW");
-                    resultEntry.put("confidence", "NONE");
-                    resultEntry.put("source", "DISCOGS_CATALOG");
-                    resultEntry.put("reason", "No Discogs result was found.");
-                    resultEntry.put("vinylFormatConfirmed", false);
+                    resultEntry.putAll(matches.next().asMap());
                 }
                 results.add(resultEntry);
             }
@@ -229,25 +195,13 @@ public class DiscogsRoutes {
 
             String body = HttpUtils.readRequestBody(exchange);
             Map<?, ?> payload = HttpUtils.getMapper().readValue(body, Map.class);
-            String artist = HttpUtils.stringValue(payload.get("artist"));
-            String album = HttpUtils.stringValue(payload.get("album"));
-            Integer year = parseYear(payload.get("releaseYear"));
-            String trackTitle = HttpUtils.stringValue(payload.get("track"));
-
-            if (artist == null || album == null) {
+            AlbumQuery query = albumQuery(payload);
+            if (query.artist() == null || query.album() == null) {
                 HttpUtils.sendApiError(exchange, 400, "invalid_payload", "Fields 'artist' and 'album' are required");
                 return;
             }
 
-            DiscogsService discogs = resolveDiscogsService(exchange);
-
-            Optional<DiscogsMatch> matchOpt = discogs.findAlbumMatch(artist, album, year, trackTitle, null);
-            if (matchOpt.isEmpty()) {
-                HttpUtils.sendApiError(exchange, 404, "not_found", "No Discogs match found");
-                return;
-            }
-
-            HttpUtils.sendJson(exchange, 200, matchOpt.get().asMap());
+            HttpUtils.sendJson(exchange, 200, resolveDiscogsService(exchange).findAlbumMatch(query).asMap());
         } catch (HttpUtils.RequestTooLargeException e) {
             HttpUtils.sendApiError(exchange, 413, "payload_too_large", "Request body too large");
         } catch (Exception e) {
@@ -516,7 +470,10 @@ public class DiscogsRoutes {
             }
 
             DiscogsService service = getOrCreateService(session.token(), session.tokenSecret(), session.userAgent());
-            Integer releaseId = service.resolveReleaseIdFromUrl(url).orElse(null);
+            Integer requestedRelease = HttpUtils.intValue(payload.get("releaseId"));
+            Integer releaseId = requestedRelease != null && requestedRelease > 0
+                    ? requestedRelease
+                    : service.resolveReleaseIdFromUrl(url).orElse(null);
             if (releaseId == null) {
                 HttpUtils.sendApiError(exchange, 422, "invalid_url", "Could not resolve release ID from URL");
                 return;
@@ -577,22 +534,20 @@ public class DiscogsRoutes {
             }
 
             DiscogsService service = getOrCreateService(session.token(), session.tokenSecret(), session.userAgent());
-            Map<String, Integer> resolved = new HashMap<>();
+            Map<String, DiscogsRef> refs = new HashMap<>();
             for (String url : urls) {
-                service.resolveReleaseIdFromUrl(url).ifPresent(id -> resolved.put(url, id));
+                DiscogsUrlUtils.parseRef(url).ifPresent(ref -> refs.put(url, ref));
             }
 
-            Map<Integer, LibraryFlags> flags = service.lookupLibraryFlags(session.username(), new HashSet<>(resolved.values()));
+            Map<DiscogsRef, LibraryFlags> flags = service.lookupLibraryFlags(session.username(), new HashSet<>(refs.values()));
             List<Map<String, Object>> results = new ArrayList<>();
             for (String url : urls) {
-                Integer id = resolved.get(url);
-                LibraryFlags flag = (id == null) ? null : flags.get(id);
-                Map<String, Object> entry = new HashMap<>();
-                entry.put("url", url);
-                entry.put("releaseId", id);
-                entry.put("inWishlist", flag != null && flag.inWishlist());
-                entry.put("inCollection", flag != null && flag.inCollection());
-                results.add(entry);
+                LibraryFlags flag = flags.get(refs.get(url));
+                results.add(Map.of(
+                        "url", url,
+                        "inWishlist", flag != null && flag.inWishlist(),
+                        "inCollection", flag != null && flag.inCollection()
+                ));
             }
 
             HttpUtils.sendJson(exchange, 200, Map.of("results", results));
@@ -634,8 +589,7 @@ public class DiscogsRoutes {
                 return;
             }
 
-            List<CurationCandidate> candidates = discogs.fetchCurationCandidates(
-                    artist, album, year, trackTitle, 4);
+            List<CurationCandidate> candidates = discogs.fetchCurationCandidates(artist, album, 4);
             long curationVersion = curatedLinkStore.find(CuratedLinkStore.normalizeKey(artist, album, year))
                     .map(CuratedLink::version).orElse(0L);
             if (jevCandidateMatchingEnabled) {
@@ -687,8 +641,8 @@ public class DiscogsRoutes {
                 return;
             }
 
-            String safeUrl = com.hctamlyniv.discogs.DiscogsUrlUtils.sanitizeDiscogsWebUrl(url);
-            String safeThumb = com.hctamlyniv.discogs.DiscogsUrlUtils.sanitizeDiscogsWebUrl(thumb);
+            String safeUrl = DiscogsUrlUtils.sanitizeDiscogsWebUrl(url);
+            String safeThumb = DiscogsUrlUtils.sanitizeDiscogsWebUrl(thumb);
             
             String normalizedKey = CuratedLinkStore.normalizeKey(artist, album, year);
             
@@ -851,7 +805,7 @@ public class DiscogsRoutes {
                 success ? "discogs_connected" : "discogs_callback_failed", message);
     }
 
-    private Integer parseYear(Object value) {
+    private static Integer parseYear(Object value) {
         if (value instanceof Number n) {
             return n.intValue();
         }
@@ -866,20 +820,12 @@ public class DiscogsRoutes {
         return null;
     }
 
-    private static String buildBatchLookupKey(String artist, String album, Integer year, String barcode) {
-        if (artist == null || album == null) {
-            return null;
-        }
-        String normalizedArtist = normalizeLookupPart(artist);
-        String normalizedAlbum = normalizeLookupPart(album);
-        if (normalizedArtist.isBlank() || normalizedAlbum.isBlank()) {
-            return null;
-        }
-        String yearPart = (year != null) ? String.valueOf(year) : "";
-        return normalizedArtist + "|" + normalizedAlbum + "|" + yearPart + "|" + normalizeLookupPart(barcode);
-    }
-
-    private static String normalizeLookupPart(String value) {
-        return (value == null) ? "" : value.trim().toLowerCase();
+    private static AlbumQuery albumQuery(Map<?, ?> payload) {
+        return new AlbumQuery(
+                HttpUtils.stringValue(payload.get("artist")),
+                HttpUtils.stringValue(payload.get("album")),
+                parseYear(payload.get("releaseYear")),
+                HttpUtils.stringValue(payload.get("albumType")),
+                HttpUtils.stringValue(payload.get("barcode")));
     }
 }

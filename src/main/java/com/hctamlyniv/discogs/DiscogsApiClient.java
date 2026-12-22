@@ -5,6 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hctamlyniv.discogs.model.CurationCandidate;
 import com.hctamlyniv.discogs.model.CatalogResult;
 import com.hctamlyniv.discogs.model.DiscogsProfile;
+import com.hctamlyniv.discogs.model.LibraryIds;
+import com.hctamlyniv.discogs.model.SearchHit;
+import com.hctamlyniv.discogs.model.SearchPage;
 import com.hctamlyniv.discogs.model.WishlistEntry;
 import com.hctamlyniv.discogs.model.WishlistResult;
 import org.slf4j.Logger;
@@ -41,21 +44,12 @@ public class DiscogsApiClient {
     private final String userAgent;
     private final String apiBase;
 
-    // Library-status caching: these endpoints are expensive and often called repeatedly
-    // (playlist load, focus events, drawer refreshes). Keep a short TTL to reduce API load.
-    private static final long LIBRARY_IDS_CACHE_TTL_MS = 20_000L;
-    private static final int LIBRARY_IDS_MAX_PAGES = 3;
-    private final Object wishlistIdsCacheLock = new Object();
-    private volatile String wishlistIdsCacheUsername;
-    private volatile int wishlistIdsCachePerPage;
-    private volatile Set<Integer> wishlistIdsCache;
-    private volatile long wishlistIdsCacheAtMillis;
-
-    private final Object collectionIdsCacheLock = new Object();
-    private volatile String collectionIdsCacheUsername;
-    private volatile int collectionIdsCachePerPage;
-    private volatile Set<Integer> collectionIdsCache;
-    private volatile long collectionIdsCacheAtMillis;
+    private static final int SEARCH_PAGE_SIZE = 100;
+    private static final long LIBRARY_IDS_CACHE_TTL_MS = 5 * 60_000L;
+    private static final int LIBRARY_IDS_MAX_PAGES = 10;
+    private final DiscogsRateGate gate;
+    private final LibraryCache wantlistIds = new LibraryCache();
+    private final LibraryCache collectionIds = new LibraryCache();
 
     public DiscogsApiClient(HttpClient http, ObjectMapper mapper, String token, String userAgent) {
         this(http, mapper, token, userAgent, DEFAULT_API_BASE, null, null, null);
@@ -75,6 +69,21 @@ public class DiscogsApiClient {
             String consumerSecret,
             String tokenSecret
     ) {
+        this(http, mapper, token, userAgent, apiBase, consumerKey, consumerSecret, tokenSecret, DiscogsRateGate.SHARED);
+    }
+
+    DiscogsApiClient(
+            HttpClient http,
+            ObjectMapper mapper,
+            String token,
+            String userAgent,
+            String apiBase,
+            String consumerKey,
+            String consumerSecret,
+            String tokenSecret,
+            DiscogsRateGate gate
+    ) {
+        this.gate = gate;
         this.http = http;
         this.mapper = mapper;
         this.token = token;
@@ -100,9 +109,11 @@ public class DiscogsApiClient {
         }
         HttpRequest request = baseRequest(URI.create(apiBase + path))
                 .timeout(Duration.ofSeconds(12)).GET().build();
+        gate.record();
         var response = http.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         var result = response.thenApply(body -> {
             try {
+                observeBudget(body);
                 return parseCatalogResponse(body);
             } catch (IOException e) {
                 throw new CompletionException(e);
@@ -162,7 +173,7 @@ public class DiscogsApiClient {
                     .timeout(Duration.ofSeconds(8))
                     .GET()
                     .build();
-            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> resp = send(req);
             if (resp.statusCode() != 200) {
                 return Optional.empty();
             }
@@ -191,7 +202,7 @@ public class DiscogsApiClient {
                     .timeout(Duration.ofSeconds(12))
                     .GET()
                     .build();
-            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> resp = send(req);
             if (resp.statusCode() != 200) {
                 return new WishlistResult(entries, 0);
             }
@@ -248,19 +259,19 @@ public class DiscogsApiClient {
                     .header("Content-Type", "application/x-www-form-urlencoded")
                     .POST(HttpRequest.BodyPublishers.ofString(body))
                     .build();
-            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> resp = send(req);
             int statusCode = resp.statusCode();
             if (statusCode >= 200 && statusCode < 300) {
-                invalidateWishlistIdsCache();
+                wantlistIds.invalidate();
                 return true;
             }
             if (statusCode == 409) {
                 // Duplicate add on Discogs: the item is already in the wantlist.
-                invalidateWishlistIdsCache();
+                wantlistIds.invalidate();
                 return true;
             }
             if (statusCode >= 400 && statusCode < 500 && looksLikeDuplicateWantlist(resp.body())) {
-                invalidateWishlistIdsCache();
+                wantlistIds.invalidate();
                 return true;
             }
             log.debug("Discogs wantlist add rejected with status {}", statusCode);
@@ -280,7 +291,7 @@ public class DiscogsApiClient {
                 && (normalized.contains("wantlist") || normalized.contains("wants"));
     }
 
-    public List<CurationCandidate> fetchCurationCandidates(String artist, String album, Integer releaseYear, String trackTitle, int limit)
+    public List<CurationCandidate> fetchCurationCandidates(String artist, String album, int limit)
             throws IOException, InterruptedException {
         if (!isConfigured()) {
             return List.of();
@@ -288,23 +299,20 @@ public class DiscogsApiClient {
 
         int max = Math.max(1, Math.min(limit, 10));
 
-        String qArtist = DiscogsNormalizer.normalizeArtistLevel(artist, DiscogsNormalizer.NormLevel.HEAVY);
-        String qAlbum = DiscogsNormalizer.normalizeTitleLevel(album, DiscogsNormalizer.NormLevel.LIGHT);
-        String qTrack = DiscogsNormalizer.normalizeTitleLevel(trackTitle, DiscogsNormalizer.NormLevel.LIGHT);
+        String qAlbum = DiscogsNormalizer.coreTitle(album);
 
+        // No year or track filter: both hide reissues, which are often the only vinyl pressing.
         StringBuilder qs = new StringBuilder();
-        if (qArtist != null && !qArtist.isBlank()) qs.append("artist=").append(DiscogsUrlUtils.urlEncode(qArtist)).append("&");
-        if (qAlbum != null && !qAlbum.isBlank()) qs.append("release_title=").append(DiscogsUrlUtils.urlEncode(qAlbum)).append("&");
-        if (qTrack != null && !qTrack.isBlank()) qs.append("track=").append(DiscogsUrlUtils.urlEncode(qTrack)).append("&");
-        if (releaseYear != null && releaseYear > 1900 && releaseYear < 2100) qs.append("year=").append(releaseYear).append("&");
-        qs.append("type=release&per_page=10&sort=relevance");
+        if (artist != null && !artist.isBlank()) qs.append("artist=").append(DiscogsUrlUtils.urlEncode(artist)).append("&");
+        if (!qAlbum.isBlank()) qs.append("release_title=").append(DiscogsUrlUtils.urlEncode(qAlbum)).append("&");
+        qs.append("type=release&format=Vinyl&per_page=10&sort=relevance");
 
         URI uri = URI.create(apiBase + "/database/search?" + qs);
         HttpRequest req = baseRequest(uri)
                 .timeout(Duration.ofSeconds(12))
                 .GET()
                 .build();
-        HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        HttpResponse<String> resp = send(req);
         if (resp.statusCode() != 200) {
             return List.of();
         }
@@ -336,40 +344,40 @@ public class DiscogsApiClient {
         return candidates;
     }
 
-    public Optional<String> searchByBarcode(String code) throws IOException, InterruptedException {
-        if (!isConfigured() || code == null || code.isBlank()) {
-            return Optional.empty();
+    /** Searches releases. A row is one pressing, so vinyl rows prove that a vinyl pressing exists. */
+    public SearchPage searchReleases(DiscogsAlbumMatcher.SearchRequest request) throws IOException, InterruptedException {
+        StringBuilder qs = new StringBuilder("type=release&per_page=").append(SEARCH_PAGE_SIZE);
+        if (request.vinylOnly()) qs.append("&format=Vinyl");
+        if (request.freeText() != null) {
+            qs.append("&q=").append(DiscogsUrlUtils.urlEncode(request.freeText()));
+        } else {
+            qs.append("&artist=").append(DiscogsUrlUtils.urlEncode(request.artist()));
+            qs.append("&release_title=").append(DiscogsUrlUtils.urlEncode(request.title()));
         }
-        StringBuilder qs = new StringBuilder();
-        qs.append("barcode=").append(DiscogsUrlUtils.urlEncode(code));
-        qs.append("&type=release");
-        qs.append("&per_page=5&sort=relevance");
-        URI uri = URI.create(apiBase + "/database/search?" + qs);
-        HttpRequest req = baseRequest(uri)
-                .timeout(Duration.ofSeconds(10))
+        gate.acquire();
+        HttpRequest req = baseRequest(URI.create(apiBase + "/database/search?" + qs))
+                .timeout(Duration.ofSeconds(12))
                 .GET()
                 .build();
-        HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        if (!isSearchStatusSuccessful(resp.statusCode())) {
+        HttpResponse<String> resp = exchange(req);
+        if (resp.statusCode() != 200) {
             throwTransientIfNeeded(resp.statusCode());
-            return Optional.empty();
+            throw new IOException("Discogs search failed with HTTP " + resp.statusCode());
         }
         JsonNode root = mapper.readTree(resp.body());
-        JsonNode results = root.get("results");
-        if (results == null || !results.isArray() || results.size() == 0) {
-            return Optional.empty();
+        List<SearchHit> hits = new ArrayList<>();
+        for (JsonNode row : root.path("results")) {
+            int id = row.path("id").asInt(0);
+            String title = optText(row, "title");
+            if (id <= 0 || title == null) continue;
+            int masterId = row.path("master_id").asInt(0);
+            int year = row.path("year").asInt(0);
+            List<String> formats = new ArrayList<>();
+            row.path("format").forEach(format -> formats.add(format.asText()));
+            hits.add(new SearchHit(id, masterId > 0 ? masterId : null, title, year > 0 ? year : null, formats,
+                    row.path("community").path("have").asInt(0), "https://www.discogs.com/release/" + id));
         }
-        for (JsonNode item : results) {
-            JsonNode uriNode = item.get("uri");
-            if (uriNode != null && !uriNode.isNull()) {
-                String uriStr = uriNode.asText();
-                if (uriStr != null && !uriStr.isBlank()) {
-                    if (uriStr.startsWith("/")) uriStr = "https://www.discogs.com" + uriStr;
-                    return Optional.ofNullable(DiscogsUrlUtils.sanitizeDiscogsWebUrl(uriStr));
-                }
-            }
-        }
-        return Optional.empty();
+        return new SearchPage(hits, root.path("pagination").path("items").asInt(hits.size()));
     }
 
     public Optional<Integer> fetchMainReleaseId(int masterId) throws IOException, InterruptedException {
@@ -381,7 +389,7 @@ public class DiscogsApiClient {
                 .timeout(Duration.ofSeconds(8))
                 .GET()
                 .build();
-        HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        HttpResponse<String> resp = send(req);
         if (resp.statusCode() != 200) {
             return Optional.empty();
         }
@@ -392,302 +400,93 @@ public class DiscogsApiClient {
         return Optional.empty();
     }
 
-    public Set<Integer> fetchWishlistReleaseIds(String username, int perPage) {
-        if (!isConfigured() || username == null || username.isBlank()) {
-            return Set.of();
-        }
-
-        int safePerPage = Math.max(1, Math.min(perPage, 100));
-        long now = System.currentTimeMillis();
-
-        Set<Integer> cached = wishlistIdsCache;
-        if (cached != null
-                && username.equals(wishlistIdsCacheUsername)
-                && safePerPage == wishlistIdsCachePerPage
-                && (now - wishlistIdsCacheAtMillis) < LIBRARY_IDS_CACHE_TTL_MS) {
-            return new HashSet<>(cached);
-        }
-
-        synchronized (wishlistIdsCacheLock) {
-            cached = wishlistIdsCache;
-            now = System.currentTimeMillis();
-            if (cached != null
-                    && username.equals(wishlistIdsCacheUsername)
-                    && safePerPage == wishlistIdsCachePerPage
-                    && (now - wishlistIdsCacheAtMillis) < LIBRARY_IDS_CACHE_TTL_MS) {
-                return new HashSet<>(cached);
-            }
-
-            try {
-                Set<Integer> ids = fetchPagedReleaseIds(
-                        safePerPage,
-                        "/users/" + DiscogsUrlUtils.urlEncode(username) + "/wants",
-                        "wants"
-                );
-                wishlistIdsCacheUsername = username;
-                wishlistIdsCachePerPage = safePerPage;
-                wishlistIdsCache = Set.copyOf(ids);
-                wishlistIdsCacheAtMillis = System.currentTimeMillis();
-                return ids;
-            } catch (Exception e) {
-                log.debug("Discogs wishlist ID fetch failed: {}", e.getMessage());
-                // If Discogs is unavailable, prefer returning the last known snapshot.
-                if (cached != null
-                        && username.equals(wishlistIdsCacheUsername)
-                        && safePerPage == wishlistIdsCachePerPage) {
-                    return new HashSet<>(cached);
-                }
-            }
-
-            return Set.of();
-        }
+    public LibraryIds fetchWantlistIds(String username) {
+        return wantlistIds.get(username, () -> fetchLibraryIds("/users/" + DiscogsUrlUtils.urlEncode(username) + "/wants", "wants"));
     }
 
-    public Set<Integer> fetchCollectionReleaseIds(String username, int perPage) {
-        if (!isConfigured() || username == null || username.isBlank()) {
-            return Set.of();
-        }
-
-        int safePerPage = Math.max(1, Math.min(perPage, 100));
-        long now = System.currentTimeMillis();
-
-        Set<Integer> cached = collectionIdsCache;
-        if (cached != null
-                && username.equals(collectionIdsCacheUsername)
-                && safePerPage == collectionIdsCachePerPage
-                && (now - collectionIdsCacheAtMillis) < LIBRARY_IDS_CACHE_TTL_MS) {
-            return new HashSet<>(cached);
-        }
-
-        synchronized (collectionIdsCacheLock) {
-            cached = collectionIdsCache;
-            now = System.currentTimeMillis();
-            if (cached != null
-                    && username.equals(collectionIdsCacheUsername)
-                    && safePerPage == collectionIdsCachePerPage
-                    && (now - collectionIdsCacheAtMillis) < LIBRARY_IDS_CACHE_TTL_MS) {
-                return new HashSet<>(cached);
-            }
-
-            try {
-                Set<Integer> ids = fetchPagedReleaseIds(
-                        safePerPage,
-                        "/users/" + DiscogsUrlUtils.urlEncode(username) + "/collection/folders/0/releases",
-                        "releases"
-                );
-                collectionIdsCacheUsername = username;
-                collectionIdsCachePerPage = safePerPage;
-                collectionIdsCache = Set.copyOf(ids);
-                collectionIdsCacheAtMillis = System.currentTimeMillis();
-                return ids;
-            } catch (Exception e) {
-                log.debug("Discogs collection ID fetch failed: {}", e.getMessage());
-                if (cached != null
-                        && username.equals(collectionIdsCacheUsername)
-                        && safePerPage == collectionIdsCachePerPage) {
-                    return new HashSet<>(cached);
-                }
-            }
-
-            return Set.of();
-        }
+    public LibraryIds fetchCollectionIds(String username) {
+        return collectionIds.get(username, () -> fetchLibraryIds(
+                "/users/" + DiscogsUrlUtils.urlEncode(username) + "/collection/folders/0/releases", "releases"));
     }
 
-    private Set<Integer> fetchPagedReleaseIds(int safePerPage, String path, String arrayField)
-            throws IOException, InterruptedException {
-        Set<Integer> ids = new HashSet<>();
-        int pagesToFetch = 1;
-        for (int page = 1; page <= pagesToFetch && page <= LIBRARY_IDS_MAX_PAGES; page++) {
-            String qs = "?sort=added&sort_order=desc&page=" + page + "&per_page=" + safePerPage;
-            URI uri = URI.create(apiBase + path + qs);
+    private LibraryIds fetchLibraryIds(String path, String arrayField) throws IOException, InterruptedException {
+        Set<Integer> releases = new HashSet<>();
+        Set<Integer> masters = new HashSet<>();
+        int pages = 1;
+        for (int page = 1; page <= pages; page++) {
+            URI uri = URI.create(apiBase + path + "?sort=added&sort_order=desc&page=" + page + "&per_page=100");
             HttpRequest req = baseRequest(uri)
                     .timeout(Duration.ofSeconds(12))
                     .GET()
                     .build();
-            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            int status = resp.statusCode();
-            if (status != 200) {
-                throwTransientIfNeeded(status);
-                break;
+            HttpResponse<String> resp = send(req);
+            if (resp.statusCode() != 200) {
+                throwTransientIfNeeded(resp.statusCode());
+                throw new IOException("Discogs library request failed with HTTP " + resp.statusCode());
             }
-
             JsonNode root = mapper.readTree(resp.body());
-            if (page == 1) {
-                pagesToFetch = Math.max(1, Math.min(LIBRARY_IDS_MAX_PAGES, root.path("pagination").path("pages").asInt(1)));
+            pages = Math.min(LIBRARY_IDS_MAX_PAGES, root.path("pagination").path("pages").asInt(1));
+            for (JsonNode row : root.path(arrayField)) {
+                JsonNode info = row.path("basic_information");
+                int id = info.path("id").asInt(row.path("id").asInt(0));
+                int masterId = info.path("master_id").asInt(0);
+                if (id > 0) releases.add(id);
+                if (masterId > 0) masters.add(masterId);
             }
-            Set<Integer> pageIds = parseLibraryReleaseIds(root, arrayField);
-            if (pageIds.isEmpty()) {
-                break;
-            }
-            ids.addAll(pageIds);
         }
-        return ids;
+        return new LibraryIds(Set.copyOf(releases), Set.copyOf(masters));
     }
 
-    private Set<Integer> parseLibraryReleaseIds(JsonNode root, String arrayField) {
-        JsonNode rows = root.get(arrayField);
-        if (rows == null || !rows.isArray()) {
-            return Set.of();
-        }
-
-        Set<Integer> ids = new HashSet<>();
-        for (JsonNode item : rows) {
-            JsonNode idNode = item.findValue("id");
-            if (idNode != null && idNode.isNumber()) {
-                ids.add(idNode.asInt());
-            }
-        }
-        return ids;
+    @FunctionalInterface
+    private interface LibraryLoader {
+        LibraryIds load() throws IOException, InterruptedException;
     }
 
-    private void invalidateWishlistIdsCache() {
-        synchronized (wishlistIdsCacheLock) {
-            wishlistIdsCacheUsername = null;
-            wishlistIdsCachePerPage = 0;
-            wishlistIdsCache = null;
-            wishlistIdsCacheAtMillis = 0L;
+    /** Keeps the IDs of one user's list for a few minutes. A failed reload returns the last known IDs. */
+    private static final class LibraryCache {
+        private String username;
+        private LibraryIds ids = LibraryIds.EMPTY;
+        private long loadedAt;
+
+        synchronized LibraryIds get(String user, LibraryLoader loader) {
+            if (user == null || user.isBlank()) return LibraryIds.EMPTY;
+            if (!user.equals(username)) {
+                username = user;
+                ids = LibraryIds.EMPTY;
+                loadedAt = 0;
+            }
+            if (loadedAt != 0 && System.currentTimeMillis() - loadedAt < LIBRARY_IDS_CACHE_TTL_MS) return ids;
+            try {
+                ids = loader.load();
+                loadedAt = System.currentTimeMillis();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (IOException e) {
+                log.warn("Discogs library refresh failed; using the last known list: {}", e.getMessage());
+            }
+            return ids;
+        }
+
+        synchronized void invalidate() {
+            loadedAt = 0;
         }
     }
 
-    public Optional<String> searchOnce(String artist, String album, Integer year, String trackTitle, boolean master)
-            throws IOException, InterruptedException {
-        if (!isConfigured()) {
-            return Optional.empty();
-        }
-        StringBuilder qs = new StringBuilder();
-        qs.append("type=").append(master ? "master" : "release");
-        qs.append("&per_page=5&sort=relevance");
-        if (artist != null && !artist.isBlank()) {
-            qs.append("&artist=").append(DiscogsUrlUtils.urlEncode(artist));
-        }
-        if (album != null && !album.isBlank()) {
-            qs.append("&release_title=").append(DiscogsUrlUtils.urlEncode(album));
-        }
-        if (trackTitle != null && !trackTitle.isBlank()) {
-            qs.append("&track=").append(DiscogsUrlUtils.urlEncode(trackTitle));
-        }
-        if (year != null && year > 1900 && year < 2100) {
-            qs.append("&year=").append(year);
-        }
-
-        URI uri = URI.create(apiBase + "/database/search?" + qs);
-
-        HttpRequest req = baseRequest(uri)
-                .timeout(Duration.ofSeconds(15))
-                .GET()
-                .build();
-
-        HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        if (!isSearchStatusSuccessful(resp.statusCode())) {
-            throwTransientIfNeeded(resp.statusCode());
-            return Optional.empty();
-        }
-
-        JsonNode root = mapper.readTree(resp.body());
-        JsonNode results = root.get("results");
-        if (results == null || !results.isArray() || results.size() == 0) {
-            return Optional.empty();
-        }
-
-        for (JsonNode item : results) {
-            JsonNode uriNode = item.get("uri");
-            if (uriNode != null && !uriNode.isNull()) {
-                String uriStr = uriNode.asText();
-                if (uriStr != null && !uriStr.isBlank()) {
-                    if (uriStr.startsWith("/")) {
-                        uriStr = "https://www.discogs.com" + uriStr;
-                    }
-                    return Optional.ofNullable(DiscogsUrlUtils.sanitizeDiscogsWebUrl(uriStr));
-                }
-            }
-        }
-        return Optional.empty();
+    /** Sends a request that a user is waiting for. Album lookups call the gate themselves, because they can wait. */
+    private HttpResponse<String> send(HttpRequest request) throws IOException, InterruptedException {
+        gate.record();
+        return exchange(request);
     }
 
-    public Optional<String> searchOnceQ(String q, Integer year, String expectedArtist, String expectedAlbum)
-            throws IOException, InterruptedException {
-        if (!isConfigured()) {
-            return Optional.empty();
-        }
-        if ((q == null || q.isBlank()) && (expectedArtist == null || expectedAlbum == null)) {
-            return Optional.empty();
-        }
-        StringBuilder qs = new StringBuilder();
-        if (q != null && !q.isBlank()) {
-            qs.append("q=").append(DiscogsUrlUtils.urlEncode(q));
-        } else {
-            qs.append("q=").append(DiscogsUrlUtils.urlEncode((expectedArtist == null ? "" : expectedArtist) + " " + (expectedAlbum == null ? "" : expectedAlbum)));
-        }
-        qs.append("&per_page=10&sort=relevance");
-        if (year != null && year > 1900 && year < 2100) {
-            qs.append("&year=").append(year);
-        }
+    private HttpResponse<String> exchange(HttpRequest request) throws IOException, InterruptedException {
+        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        observeBudget(response);
+        return response;
+    }
 
-        URI uri = URI.create(apiBase + "/database/search?" + qs);
-        HttpRequest req = baseRequest(uri)
-                .timeout(Duration.ofSeconds(12))
-                .GET()
-                .build();
-        HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        if (!isSearchStatusSuccessful(resp.statusCode())) {
-            throwTransientIfNeeded(resp.statusCode());
-            return Optional.empty();
-        }
-
-        JsonNode root = mapper.readTree(resp.body());
-        JsonNode results = root.get("results");
-        if (results == null || !results.isArray() || results.size() == 0) {
-            return Optional.empty();
-        }
-
-        String expArtist = expectedArtist == null ? null : DiscogsNormalizer.canonicalizeWhitespace(DiscogsNormalizer.stripDiacritics(expectedArtist)).toLowerCase();
-        String expAlbumRaw = expectedAlbum == null ? null : DiscogsNormalizer.canonicalizeWhitespace(DiscogsNormalizer.stripDiacritics(expectedAlbum)).toLowerCase();
-        String expAlbumLight = expectedAlbum == null ? null : DiscogsNormalizer.canonicalizeWhitespace(
-                DiscogsNormalizer.stripDiacritics(DiscogsNormalizer.normalizeTitleLevel(expectedAlbum, DiscogsNormalizer.NormLevel.LIGHT))
-        ).toLowerCase();
-
-        String masterCandidate = null;
-        String releaseCandidate = null;
-        String topAnyCandidate = null;
-
-        for (JsonNode item : results) {
-            JsonNode uriNode = item.get("uri");
-            if (uriNode == null || uriNode.isNull()) continue;
-            String uriStr = uriNode.asText();
-            if (uriStr == null || uriStr.isBlank()) continue;
-            if (uriStr.startsWith("/")) uriStr = "https://www.discogs.com" + uriStr;
-            uriStr = DiscogsUrlUtils.sanitizeDiscogsWebUrl(uriStr);
-            if (uriStr == null) continue;
-
-            String type = item.hasNonNull("type") ? item.get("type").asText() : "";
-            String title = item.hasNonNull("title") ? item.get("title").asText() : "";
-            String titleNorm = DiscogsNormalizer.canonicalizeWhitespace(DiscogsNormalizer.stripDiacritics(title)).toLowerCase();
-
-            if (("master".equalsIgnoreCase(type) || "release".equalsIgnoreCase(type)) && topAnyCandidate == null) {
-                topAnyCandidate = uriStr;
-            }
-
-            int sep = title.indexOf(" - ");
-            if (sep > 0 && expArtist != null && expAlbumRaw != null) {
-                String tArtist = DiscogsNormalizer.canonicalizeWhitespace(DiscogsNormalizer.stripDiacritics(title.substring(0, sep))).toLowerCase();
-                String tAlbum = DiscogsNormalizer.canonicalizeWhitespace(DiscogsNormalizer.stripDiacritics(title.substring(sep + 3))).toLowerCase();
-                if (tArtist.equals(expArtist) && tAlbum.equals(expAlbumRaw)) {
-                    return Optional.of(uriStr);
-                }
-            }
-
-            boolean artistOk = (expArtist == null) || titleNorm.contains(expArtist);
-            boolean albumOk = (expAlbumLight == null) || titleNorm.contains(expAlbumLight);
-            if (artistOk && albumOk) {
-                if ("master".equalsIgnoreCase(type) && masterCandidate == null) masterCandidate = uriStr;
-                if ("release".equalsIgnoreCase(type) && releaseCandidate == null) releaseCandidate = uriStr;
-            }
-        }
-
-        if (masterCandidate != null) return Optional.of(masterCandidate);
-        if (releaseCandidate != null) return Optional.of(releaseCandidate);
-        if (topAnyCandidate != null) return Optional.of(topAnyCandidate);
-        return Optional.empty();
+    private void observeBudget(HttpResponse<String> response) {
+        response.headers().firstValueAsLong("X-Discogs-Ratelimit-Used").ifPresent(used -> gate.observe((int) Math.min(used, 60)));
+        if (response.statusCode() == 429) gate.observeLimit();
     }
 
     private HttpRequest.Builder baseRequest(URI uri) {
@@ -717,13 +516,9 @@ public class DiscogsApiClient {
         return builder;
     }
 
-    private static boolean isSearchStatusSuccessful(int statusCode) {
-        return statusCode == 200;
-    }
-
     private static void throwTransientIfNeeded(int statusCode) throws IOException {
         if (statusCode == 429 || statusCode >= 500) {
-            throw new IOException("discogs_transient_status:" + statusCode);
+            throw new DiscogsTransientException("Discogs returned HTTP " + statusCode);
         }
     }
 

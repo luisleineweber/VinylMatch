@@ -3,6 +3,9 @@ package com.hctamlyniv.discogs;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hctamlyniv.discogs.model.CurationCandidate;
 import com.hctamlyniv.discogs.model.DiscogsProfile;
+import com.hctamlyniv.discogs.model.DiscogsRef;
+import com.hctamlyniv.discogs.model.LibraryIds;
+import com.hctamlyniv.discogs.model.SearchPage;
 import com.hctamlyniv.discogs.model.WishlistResult;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
@@ -11,7 +14,6 @@ import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
-import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -22,8 +24,10 @@ import static org.junit.jupiter.api.Assertions.*;
 class DiscogsApiClientTest {
 
     private HttpServer server;
+    private volatile String lastSearch = "";
     private String baseUrl;
     private DiscogsApiClient client;
+    private final DiscogsRateGate gate = new DiscogsRateGate(50, 10);
 
     @BeforeEach
     void setUp() throws Exception {
@@ -104,36 +108,25 @@ class DiscogsApiClientTest {
                 return;
             }
             Json.respond(ex, 200, """
-                    { "pagination": { "pages": 2 }, "releases": [ { "id": 321 } ] }
+                    { "pagination": { "pages": 2 }, "releases": [ { "id": 321, "basic_information": { "id": 321, "master_id": 9000 } } ] }
                     """);
         });
         server.createContext("/database/search", ex -> {
             String rawQuery = ex.getRequestURI().getRawQuery() == null ? "" : ex.getRequestURI().getRawQuery();
-            if (rawQuery.contains("barcode=")) {
-                Json.respond(ex, 200, "{\"results\":[{\"uri\":\"/release/999-barcode\"}]}");
-                return;
-            }
-            if (rawQuery.contains("q=")) {
-                Json.respond(ex, 200, """
-                    {
-                      "results": [
-                        { "type": "master", "uri": "/master/555", "title": "Daft Punk - Discovery" },
-                        { "type": "release", "uri": "/release/556", "title": "Other - Something" }
-                      ]
-                    }
-                    """);
-                return;
-            }
-            if (rawQuery.contains("type=master")) {
-                Json.respond(ex, 200, "{\"results\":[{\"uri\":\"/master/111-master\"}]}");
+            lastSearch = rawQuery;
+            if (rawQuery.contains("q=busy")) {
+                Json.respond(ex, 429, "{}");
                 return;
             }
             if (rawQuery.contains("type=release")) {
                 Json.respond(ex, 200, """
                     {
+                      "pagination": { "items": 205 },
                       "results": [
                         {
                           "id": 777,
+                          "master_id": 88,
+                          "community": { "have": 12 },
                           "title": "Discovery",
                           "artist": "Daft Punk",
                           "thumb": "https://www.discogs.com/image/2.jpg",
@@ -158,7 +151,11 @@ class DiscogsApiClientTest {
                 new ObjectMapper(),
                 "test-token",
                 "VinylMatch/Test",
-                baseUrl
+                baseUrl,
+                null,
+                null,
+                null,
+                gate
         );
     }
 
@@ -177,21 +174,26 @@ class DiscogsApiClientTest {
     }
 
     @Test
-    void searchByBarcodeReturnsAbsoluteUrl() throws Exception {
-        Optional<String> url = client.searchByBarcode("123");
-        assertEquals("https://www.discogs.com/release/999-barcode", url.orElse(null));
+    void searchReleasesAsksForVinylAndReadsPressings() throws Exception {
+        SearchPage page = client.searchReleases(
+                new DiscogsAlbumMatcher.SearchRequest("Simon & Garfunkel", "Bookends", null, true));
+
+        assertTrue(lastSearch.contains("format=Vinyl"));
+        assertTrue(lastSearch.contains("artist=Simon+%26+Garfunkel"));
+        assertTrue(lastSearch.contains("release_title=Bookends"));
+        assertEquals(1, page.hits().size());
+        assertEquals(777, page.hits().get(0).id());
+        assertEquals(88, page.hits().get(0).masterId());
+        assertEquals(12, page.hits().get(0).owners());
+        assertTrue(page.truncated());
     }
 
     @Test
-    void searchOnceReturnsAbsoluteUrl() throws Exception {
-        Optional<String> url = client.searchOnce("Daft Punk", "Discovery", 2001, null, true);
-        assertEquals("https://www.discogs.com/master/111-master", url.orElse(null));
-    }
-
-    @Test
-    void searchOnceQPrefersExactArtistAlbum() throws Exception {
-        Optional<String> url = client.searchOnceQ("Daft Punk Discovery", 2001, "Daft Punk", "Discovery");
-        assertEquals("https://www.discogs.com/master/555", url.orElse(null));
+    void searchReleasesTreatsRateLimitAsTransient() {
+        assertThrows(DiscogsTransientException.class, () -> client.searchReleases(
+                new DiscogsAlbumMatcher.SearchRequest(null, null, "busy", false)));
+        assertFalse(lastSearch.contains("format=Vinyl"));
+        assertThrows(DiscogsTransientException.class, gate::acquire, "A refused request uses up the budget");
     }
 
     @Test
@@ -232,43 +234,13 @@ class DiscogsApiClientTest {
     }
 
     @Test
-    void fetchWishlistAndCollectionIdsWork() {
-        Set<Integer> wants = client.fetchWishlistReleaseIds("testuser", 50);
-        Set<Integer> collection = client.fetchCollectionReleaseIds("testuser", 50);
-        assertEquals(Set.of(123, 456), wants);
-        assertEquals(Set.of(321, 654), collection);
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void parseLibraryReleaseIdsReadsWantlistAndCollectionShapes() throws Exception {
-        Method method = DiscogsApiClient.class.getDeclaredMethod(
-                "parseLibraryReleaseIds",
-                com.fasterxml.jackson.databind.JsonNode.class,
-                String.class
-        );
-        method.setAccessible(true);
-
-        ObjectMapper mapper = new ObjectMapper();
-        Set<Integer> wants = (Set<Integer>) method.invoke(client, mapper.readTree("""
-                {
-                  "wants": [
-                    { "basic_information": { "id": 123, "title": "Discovery" } },
-                    { "basic_information": { "id": 456, "title": "Homework" } }
-                  ]
-                }
-                """), "wants");
-        Set<Integer> collection = (Set<Integer>) method.invoke(client, mapper.readTree("""
-                {
-                  "releases": [
-                    { "id": 321, "basic_information": { "title": "Collected" } },
-                    { "id": 654, "basic_information": { "title": "Also Collected" } }
-                  ]
-                }
-                """), "releases");
-
-        assertEquals(Set.of(123, 456), wants);
-        assertEquals(Set.of(321, 654), collection);
+    void libraryIdsCoverAllPagesReleasesAndMasters() {
+        LibraryIds wants = client.fetchWantlistIds("testuser");
+        LibraryIds collection = client.fetchCollectionIds("testuser");
+        assertEquals(Set.of(123, 456), wants.releases());
+        assertEquals(Set.of(321, 654), collection.releases());
+        assertTrue(collection.contains(new DiscogsRef(true, 9000)));
+        assertFalse(collection.contains(new DiscogsRef(true, 321)));
     }
 
     @Test
@@ -278,7 +250,7 @@ class DiscogsApiClientTest {
 
     @Test
     void fetchCurationCandidatesReturnsList() throws Exception {
-        List<CurationCandidate> candidates = client.fetchCurationCandidates("Daft Punk", "Discovery", 2001, null, 4);
+        List<CurationCandidate> candidates = client.fetchCurationCandidates("Daft Punk", "Discovery", 4);
         assertEquals(1, candidates.size());
         assertEquals(777, candidates.get(0).releaseId());
         assertTrue(candidates.get(0).url().contains("discogs.com"));
