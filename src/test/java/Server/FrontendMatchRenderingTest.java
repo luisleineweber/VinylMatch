@@ -1,54 +1,37 @@
 package Server;
 
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.regex.Pattern;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
+/** Three pages share one playlist script. Each page must contain the elements the script looks up. */
 class FrontendMatchRenderingTest {
 
-    @Test
-    void rendererUsesServerMatchEvidenceInsteadOfUrlShape() throws Exception {
-        String renderer = Files.readString(
-                Path.of("src/main/frontend/dist/playlist/track-renderer.js"),
-                StandardCharsets.UTF_8
-        );
+    private static final Path FRONTEND = Path.of("src/main/frontend");
+    private static final Pattern LOOKUP = Pattern.compile("byId\\(\"([^\"]+)\"\\)");
+    /** Created by script: the summary by playlist.js, the login button by the shared header. */
+    private static final List<String> CREATED_BY_SCRIPT = List.of("playlist-summary", "spotify-login-btn");
 
-        assertTrue(renderer.contains("determineMatchQuality(match)"));
-        assertTrue(renderer.contains("case \"EXACT_MASTER\""));
-        assertTrue(renderer.contains("Master match"));
-        assertTrue(renderer.contains("match.reason"));
-        assertTrue(renderer.contains("match.confidence.toLowerCase()"));
-        assertTrue(renderer.contains("formatMatchSource(match)"));
-        assertTrue(renderer.contains("? \"Discogs match\""));
-        assertTrue(renderer.contains("match-evidence-toggle"));
-        assertTrue(renderer.contains("aria-expanded"));
-        assertTrue(renderer.contains("aria-controls"));
-        assertTrue(renderer.contains("setMatchEvidenceOpen(false)"));
-        assertFalse(renderer.contains("label: \"Direct match\""));
-        assertFalse(renderer.contains("normalized.includes(\"/release/\")"));
-    }
+    @ParameterizedTest
+    @ValueSource(strings = {"playlist.html", "playlist-variant4.html", "legacy/hidden/alpha/classic/playlist.html"})
+    void playlistPageContainsEveryElementTheScriptUses(String page) throws Exception {
+        String html = Files.readString(FRONTEND.resolve(page));
+        String scripts = Files.readString(FRONTEND.resolve("dist/playlist.js"))
+                + Files.readString(FRONTEND.resolve("dist/playlist/discogs-ui.js"));
 
-    @Test
-    void playlistPageExplainsLoadedStateSeparatelyFromDiscogsReview() throws Exception {
-        String coordinator = Files.readString(
-                Path.of("src/main/frontend/dist/playlist.js"),
-                StandardCharsets.UTF_8
-        );
-        String renderer = Files.readString(
-                Path.of("src/main/frontend/dist/playlist/track-renderer.js"),
-                StandardCharsets.UTF_8
-        );
+        List<String> missing = LOOKUP.matcher(scripts).results()
+                .map(match -> match.group(1))
+                .distinct()
+                .filter(id -> !CREATED_BY_SCRIPT.contains(id))
+                .filter(id -> !html.contains("id=\"" + id + "\""))
+                .toList();
 
-        assertTrue(coordinator.contains("Playlist loaded"));
-        assertTrue(coordinator.contains("tracks ready"));
-        assertTrue(coordinator.contains("Discogs matching is a separate step"));
-        assertTrue(coordinator.contains("updateLoadSummary(aggregated)"));
-        assertTrue(renderer.contains("label: \"Verify release\""));
-        assertFalse(renderer.contains("label: \"Review needed\""));
+        assertEquals(List.of(), missing);
     }
 }

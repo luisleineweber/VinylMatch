@@ -186,7 +186,7 @@ body::after {
     letter-spacing: 0.1em;
 }
 
-#header .theme-toggle,
+#header .header-button,
 #header .navigation a {
     border-radius: 999px;
 }
@@ -708,7 +708,7 @@ body::after {
 
 :root[data-home-variant="3"] #header .logo,
 :root[data-home-variant="3"] #header .navigation a:not(.spotify-btn),
-:root[data-home-variant="3"] #header .theme-toggle {
+:root[data-home-variant="3"] #header .header-button {
     color: #ffffff;
 }
 
@@ -1158,13 +1158,13 @@ body::after {
 /* Header text/logo colors for contrast */
 #header .logo,
 #header .navigation a:not(.spotify-btn),
-#header .theme-toggle {
+#header .header-button {
     color: #ffffff;
 }
 
 :root[data-theme="dark"] #header .logo,
 :root[data-theme="dark"] #header .navigation a:not(.spotify-btn),
-:root[data-theme="dark"] #header .theme-toggle {
+:root[data-theme="dark"] #header .header-button {
     color: #0a0a0a;
 }
 
@@ -1642,4 +1642,10 @@ body::after {
         padding-top: 120px;
         width: min(88vw, var(--vm-home-sidebar-width));
     }
+}
+
+/* The legacy home pages reserve space for a fixed header. */
+#header {
+    position: fixed;
+    inset: 0 0 auto;
 }

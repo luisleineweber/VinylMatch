@@ -1,0 +1,353 @@
+/* The record list on the playlist page. Uses base.css tokens only. */
+
+.record-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 20px;
+    padding-block: 12px;
+    border-block: 1px solid var(--border-default);
+}
+
+.segmented {
+    display: flex;
+    gap: 4px;
+}
+
+.segmented button {
+    min-height: 40px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-secondary);
+    font: 600 14px/1 var(--font-body);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.segmented button:hover {
+    background: var(--accent-soft);
+}
+
+.segmented button[aria-pressed="true"] {
+    background: var(--text-primary);
+    color: var(--text-inverse);
+}
+
+.record-toolbar__options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    margin-left: auto;
+    font-size: 14px;
+}
+
+.record-toolbar__options label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.record-toolbar__options select {
+    min-height: 40px;
+    padding: 0 8px;
+    font-size: 14px;
+}
+
+.record-toolbar__options input {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--signal);
+}
+
+.match-progress {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 20px;
+    min-height: 44px;
+    font-size: 14px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.match-progress progress {
+    appearance: none;
+    flex: 1 1 160px;
+    max-width: 360px;
+    height: 6px;
+    border: 0;
+    background: var(--border-subtle);
+}
+
+.match-progress progress::-webkit-progress-bar {
+    background: var(--border-subtle);
+}
+
+.match-progress progress::-webkit-progress-value {
+    background: var(--signal);
+    transition: width 0.3s ease;
+}
+
+.match-progress progress::-moz-progress-bar {
+    background: var(--signal);
+}
+
+.records {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.playlist-empty {
+    grid-column: 1 / -1;
+    display: grid;
+    gap: 16px;
+    max-width: 60ch;
+    padding-block: 40px;
+    font-size: 17px;
+}
+
+.playlist-empty__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+/* One record ------------------------------------------------------------- */
+
+.record {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr) minmax(130px, 170px) minmax(0, 300px);
+    align-items: center;
+    column-gap: 52px;
+    padding-block: 18px;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+/* The disc sits behind the cover and slides out once a vinyl pressing is known. */
+.record__sleeve {
+    position: relative;
+    aspect-ratio: 1;
+    background: var(--bg-secondary);
+}
+
+.record__sleeve::before {
+    content: "";
+    position: absolute;
+    inset: 3%;
+    border-radius: 50%;
+    background:
+        radial-gradient(circle, #f5f5f0 0 3%, var(--signal) 3.5% 17%, transparent 17.5%),
+        repeating-radial-gradient(circle, light-dark(#0a0a0a, #2c2c29) 0 2px, light-dark(#2b2b29, #4a4a45) 2.5px 3px);
+    opacity: 0;
+    transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.15s ease;
+}
+
+.record[data-group="vinyl"] .record__sleeve::before {
+    opacity: 1;
+    transform: translateX(34%);
+}
+
+.record__sleeve::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--bg-secondary);
+}
+
+.record__sleeve img {
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.record[data-group="none"] .record__sleeve img {
+    filter: grayscale(1);
+    opacity: 0.6;
+}
+
+.record__info {
+    min-width: 0;
+}
+
+.record__title {
+    font-size: 18px;
+    font-weight: 750;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+}
+
+.record__title a {
+    text-decoration: none;
+}
+
+.record__title a:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.record__artist {
+    margin-top: 2px;
+    font-size: 15px;
+}
+
+.record__tracks {
+    margin-top: 6px;
+    font-size: 14px;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+
+.record__status {
+    display: grid;
+    gap: 2px;
+    font-size: 14px;
+}
+
+.record__label {
+    font-weight: 700;
+}
+
+.record[data-group="pending"] .record__label,
+.record[data-group="none"] .record__label {
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
+.record__detail {
+    color: var(--text-muted);
+}
+
+.record__library {
+    font-weight: 600;
+    color: var(--status-success);
+}
+
+.record__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 14px;
+}
+
+.action {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text-primary);
+    font: 600 14px/1.2 var(--font-body);
+    text-decoration: underline;
+    text-decoration-color: var(--border-default);
+    text-underline-offset: 4px;
+    cursor: pointer;
+}
+
+.action:hover {
+    text-decoration-color: var(--signal);
+}
+
+.action:disabled {
+    color: var(--text-muted);
+    cursor: default;
+}
+
+.action--main {
+    padding: 0 14px;
+    border-radius: var(--radius-md);
+    background: var(--signal);
+    color: #0a0a0a;
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.action--main:hover {
+    background: var(--signal-hover);
+}
+
+/* Grid view --------------------------------------------------------------- */
+
+.records[data-view-mode="grid"] {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+    gap: 40px 28px;
+    padding-block: 24px;
+}
+
+.records[data-view-mode="grid"] .record {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto 1fr;
+    align-items: start;
+    gap: 12px;
+    padding: 0;
+    border: 0;
+}
+
+.records[data-view-mode="grid"] .record__sleeve {
+    width: 74%;
+}
+
+@media (max-width: 1020px) {
+    .records:not([data-view-mode="grid"]) .record {
+        grid-template-columns: 96px minmax(0, 1fr) minmax(120px, 150px);
+        row-gap: 8px;
+    }
+
+    .records:not([data-view-mode="grid"]) .record__actions {
+        grid-column: 2 / -1;
+    }
+}
+
+@media (max-width: 640px) {
+    .segmented--filters {
+        width: 100%;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .record-toolbar__options {
+        width: 100%;
+        margin-left: 0;
+    }
+
+    .records:not([data-view-mode="grid"]) .record {
+        grid-template-columns: 76px minmax(0, 1fr);
+        align-items: start;
+        column-gap: 42px;
+    }
+
+    .records:not([data-view-mode="grid"]) :is(.record__status, .record__actions) {
+        grid-column: 2;
+    }
+
+    .records:not([data-view-mode="grid"]) .record__sleeve {
+        grid-row: 1 / span 2;
+        align-self: start;
+    }
+
+    .action {
+        min-height: 44px;
+    }
+
+    .records[data-view-mode="grid"] {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 32px 16px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .record__sleeve::before,
+    .match-progress progress::-webkit-progress-value {
+        transition: none;
+    }
+}

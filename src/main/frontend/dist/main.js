@@ -738,13 +738,7 @@ window.addEventListener("DOMContentLoaded", () => {
         }
     }
     else if (isPlaylistPage) {
-        const urlParams = new URLSearchParams(location.search);
-        const id = urlParams.get("id");
-        if (!id) {
-            loadPlaylist();
-            return;
-        }
-        loadPlaylist(id, PLAYLIST_PAGE_SIZE);
+        loadPlaylist(new URLSearchParams(location.search).get("id"));
     }
 });
 async function loadPlaylistAndNavigate(id, options = {}) {

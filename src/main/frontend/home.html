@@ -1,136 +1,58 @@
 <!DOCTYPE html>
-<html lang="en" data-home-variant="4">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VinylMatch - Home</title>
+  <title>VinylMatch</title>
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
 
   <script src="/dist/theme-bootstrap.js"></script>
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700&family=Bebas+Neue&family=Cormorant+Garamond:wght@500;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&family=IBM+Plex+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-
-  <link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..900&display=swap">
 
   <link rel="stylesheet" href="/common/header.css">
-  <link rel="stylesheet" href="/styles/home.css">
+  <link rel="stylesheet" href="/styles/start.css">
 </head>
 <body>
 <div id="header"></div>
 
-<div id="global-loading" class="loading-overlay hidden" role="alert" aria-live="assertive">
-  <div class="spinner" aria-hidden="true"></div>
-  <p id="global-loading-text">Loading playlist…</p>
-</div>
+<main class="start" id="start-page">
+  <div class="start__hero">
+    <div>
+      <h1>Which of your songs are on vinyl?</h1>
+      <p class="start__lede">Paste a Spotify playlist. VinylMatch groups its songs into records, checks each one on Discogs, and links to shops that sell it.</p>
 
-<div class="page-container" id="home-page">
-  <button type="button" class="sidebar-toggle" id="sidebar-toggle" aria-controls="home-sidebar" aria-expanded="false" aria-label="Toggle playlist drawer">
-    Open playlists
-  </button>
-  <div class="sidebar-backdrop hidden" id="sidebar-backdrop"></div>
-
-  <aside class="sidebar" id="home-sidebar">
-    <h3>Playlist Drawer</h3>
-
-    <div class="sidebar-tabs" role="tablist" aria-label="Playlist sources">
-      <button id="recent-tab" class="sidebar-tab active" type="button" role="tab" aria-selected="true" aria-controls="recent-panel" data-target="recent-panel">
-        Recent
-      </button>
-      <button id="popular-tab" class="sidebar-tab" type="button" role="tab" aria-selected="false" aria-controls="popular-panel" data-target="popular-panel">
-        Popular
-      </button>
-      <button id="user-tab" class="sidebar-tab" type="button" role="tab" aria-selected="false" aria-controls="user-panel" data-target="user-panel" disabled>
-        Yours
-      </button>
-    </div>
-
-    <div class="sidebar-panel" id="recent-panel" role="tabpanel" aria-labelledby="recent-tab">
-      <div id="recent-list" class="recent-list"></div>
-      <p class="sidebar-empty" data-context="recent">No recent playlists yet.</p>
-    </div>
-
-    <div class="sidebar-panel hidden" id="popular-panel" role="tabpanel" aria-labelledby="popular-tab">
-      <div id="popular-list" class="recent-list"></div>
-      <p class="sidebar-empty" data-context="popular">No suggestions available right now.</p>
-    </div>
-
-    <div class="sidebar-panel hidden" id="user-panel" role="tabpanel" aria-labelledby="user-tab" aria-disabled="true">
-      <div id="user-controls" class="user-controls hidden">
-        <label class="user-search" for="user-playlist-search">
-          <span class="sr-only">Search playlists</span>
-          <input type="search" id="user-playlist-search" name="user_playlist_search" placeholder="Search playlists…" autocomplete="off" />
-        </label>
-        <label class="user-sort" for="user-playlist-sort">
-          <span>Sort by</span>
-          <select id="user-playlist-sort" name="user_playlist_sort">
-            <option value="name-asc">Name (A-Z)</option>
-            <option value="name-desc">Name (Z-A)</option>
-            <option value="tracks-desc">Tracks (desc)</option>
-            <option value="tracks-asc">Tracks (asc)</option>
-          </select>
-        </label>
-      </div>
-
-      <div id="user-playlist-list" class="recent-list"></div>
-
-      <div id="user-pagination" class="user-pagination hidden" aria-live="polite">
-        <button type="button" class="pager-btn" id="user-prev-page" aria-label="Previous page">Prev</button>
-        <span id="user-page-info">Page 1 of 1</span>
-        <button type="button" class="pager-btn" id="user-next-page" aria-label="Next page">Next</button>
-      </div>
-
-      <p id="user-status" class="sidebar-status hidden" aria-live="polite"></p>
-
-      <p class="sidebar-empty" data-context="user">Log in with Spotify to see your playlists.</p>
-    </div>
-  </aside>
-
-  <main class="home-main">
-    <section class="hero-card" aria-labelledby="home-hero-title">
-      <div class="hero-logo-wrap">
-        <!-- SVG Logo with light/dark variants -->
-        <img class="hero-logo-svg logo-light" src="/design/logo-black.svg" alt="VinylMatch" aria-hidden="true" />
-        <img class="hero-logo-svg logo-dark" src="/design/logo-white.svg" alt="VinylMatch" aria-hidden="true" />
-        <!-- Fallback PNG -->
-        <img class="hero-logo" src="/design/VM_Logo.png" alt="VinylMatch" width="900" height="600" fetchpriority="high" decoding="async" />
-      </div>
-      <div class="hero-content">
-        <h1 id="home-hero-title">TURN SPOTIFY PLAYLISTS<br>INTO RECORDS WORTH OWNING.</h1>
-        <p class="hero-lede">
-          Drop a Spotify playlist. VinylMatch cross-references every track on Discogs and returns pressing info with store-ready buy links &mdash; instantly.
-        </p>
-
-
-      </div>
-    </section>
-
-    <section class="paste-panel" aria-labelledby="paste-heading">
-      <div class="paste-panel__header">
-        <div>
-          <h2 id="paste-heading">Paste your Spotify playlist link</h2>
+      <form class="start__form" id="playlist-form" novalidate>
+        <label for="playlist-url">Spotify playlist link</label>
+        <div class="start__field">
+          <input id="playlist-url" name="playlist_url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://open.spotify.com/playlist/…" aria-describedby="home-status" />
+          <button type="submit">Find records</button>
         </div>
-        <p class="badge">Discogs + store links</p>
-      </div>
+        <p id="home-status" class="status-message" role="status"></p>
+      </form>
+    </div>
+    <div class="sleeve-sign" aria-hidden="true"></div>
+  </div>
 
-      <p class="help">Enter a Spotify playlist URL or 22-character playlist ID, then hit "Use link". Official Spotify playlists require a direct URL.</p>
+  <section class="shelf hidden" id="recent-section" aria-labelledby="recent-heading">
+    <div class="shelf__head"><h2 id="recent-heading">Recently opened</h2></div>
+    <ul class="shelf__list" id="recent-list"></ul>
+  </section>
 
-      <div class="input-row">
-        <label class="sr-only" for="playlist-url">Spotify playlist URL</label>
-        <textarea id="playlist-url" name="playlist_url" rows="2" aria-describedby="home-status" placeholder="https://open.spotify.com/playlist/…" autocomplete="off" spellcheck="false"></textarea>
-        <div class="actions">
-          <button class="btn" id="use-link" type="button">Use link</button>
-        </div>
-      </div>
+  <section class="shelf hidden" id="own-section" aria-labelledby="own-heading">
+    <div class="shelf__head">
+      <h2 id="own-heading">Your Spotify playlists</h2>
+      <input type="search" id="own-search" placeholder="Search your playlists" aria-label="Search your playlists" autocomplete="off" />
+    </div>
+    <ul class="shelf__list" id="own-list"></ul>
+    <p class="shelf__note" id="own-note" role="status"></p>
+  </section>
 
-      <div class="signal-row">
-        <p class="signal-tip">TIP: USE THE PLAYLIST DRAWER TO INSTANTLY LOAD RECENT OR POPULAR PLAYLISTS.</p>
-        <p id="home-status" class="status-message hidden" role="status" aria-live="polite"></p>
-      </div>
-    </section>
-  </main>
-</div>
-  <script type="module" src="/dist/main.js"></script>
+  <p class="start__version">V2.0</p>
+</main>
+
+<script type="module" src="/dist/home.js"></script>
 </body>
 </html>

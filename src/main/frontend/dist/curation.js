@@ -1,6 +1,6 @@
 import { injectHeader } from "./common/header.js";
 import { fetchWithTimeout, getPlaylistLoadErrorMessage, readApiError } from "./common/api-errors.js";
-import { buildAlbumKey, buildCurationQueue, normalizeForSearch, primaryArtist } from "./common/playlist-utils.js";
+import { buildAlbumKey, buildCurationQueue, getPlaylistIdFromUrl, normalizeForSearch, recordArtist } from "./common/playlist-utils.js";
 import { readCachedPlaylist, storePlaylistChunk } from "./storage.js";
 
 const DEFAULT_TEMPLATE = "";
@@ -240,7 +240,7 @@ function createCandidateCard(container, item, candidate, onCandidateSaved) {
     if (safeThumb) {
         const img = document.createElement("img");
         img.src = safeThumb;
-        img.alt = candidate.title || "Discogs Vorschau";
+        img.alt = candidate.title || "Discogs preview";
         preview.appendChild(img);
     }
     else {
@@ -576,7 +576,7 @@ function applyManualDiscogsUrl(item, url) {
     for (const track of pageState.aggregated.tracks) {
         if (!track)
             continue;
-        const artistMatch = normalizeForSearch(primaryArtist(track.artist) || track.artist) === normalizeForSearch(item.artist);
+        const artistMatch = recordArtist(track) === item.artist;
         const albumMatch = normalizeForSearch(track.album) === normalizeForSearch(item.album);
         const yearMatch = (typeof track.releaseYear === "number" ? track.releaseYear : null) === (item.releaseYear ?? null);
         if (artistMatch && albumMatch && yearMatch) {
@@ -619,31 +619,6 @@ async function fetchPlaylist(id) {
         offset = typeof aggregated?.nextOffset === "number" ? aggregated.nextOffset : (offset + PAGE_SIZE);
     }
     return aggregated;
-}
-
-function getPlaylistIdFromUrl(value) {
-    if (!value)
-        return null;
-    const trimmed = value.trim();
-    const idPattern = /^[A-Za-z0-9]{22}$/;
-    if (idPattern.test(trimmed))
-        return trimmed;
-    try {
-        const parsed = new URL(trimmed);
-        const hostname = parsed.hostname.toLowerCase();
-        const isSpotifyHost = hostname === "spotify.com" || hostname === "open.spotify.com" || hostname === "play.spotify.com" || hostname === "www.spotify.com" || hostname.endsWith(".spotify.com");
-        if (!isSpotifyHost)
-            return null;
-        if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
-            return null;
-        const segments = parsed.pathname.split("/").filter(Boolean);
-        if (segments[0] !== "playlist" || !segments[1] || !idPattern.test(segments[1]))
-            return null;
-        return segments[1].split("?")[0];
-    }
-    catch (_a) {
-        return null;
-    }
 }
 
 async function loadPlaylistFromInput() {

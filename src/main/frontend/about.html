@@ -1,12 +1,16 @@
 <!DOCTYPE html>
-<html lang="en" data-about-variant="4">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VinylMatch &mdash; About</title>
+  <title>About – VinylMatch</title>
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
 
   <script src="/dist/theme-bootstrap.js"></script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..900&display=swap">
 
   <link rel="stylesheet" href="/common/header.css">
   <link rel="stylesheet" href="/styles/about.css">
@@ -15,34 +19,25 @@
 <div id="header"></div>
 
 <main class="about-page">
-  <section class="about-hero">
-    <h1>About VinylMatch</h1>
-    <p class="tagline">Connect digital playlists with physical releases</p>
-  </section>
+  <h1>About VinylMatch</h1>
+  <p>VinylMatch shows which records in a Spotify playlist you can get on vinyl. It groups the songs by album, looks up each album on Discogs, and links to places that sell it.</p>
 
-  <article class="about-content">
-    <h2>What is VinylMatch?</h2>
-    <p>
-      VinylMatch bridges your digital playlists and the physical record world. Paste any Spotify playlist link and VinylMatch instantly cross-references every track against Discogs &mdash; surfacing the right pressings and direct vendor search links, all in one pass.
-    </p>
+  <h2>What the results mean</h2>
+  <dl>
+    <dt>On vinyl</dt>
+    <dd>Discogs lists at least one vinyl pressing with this artist and title.</dd>
+    <dt>Check this one</dt>
+    <dd>A vinyl record looks close, but the title or artist differs. Open it before you buy.</dd>
+    <dt>No vinyl listed</dt>
+    <dd>Discogs knows the album, but only on other formats such as CD.</dd>
+    <dt>Not found on Discogs</dt>
+    <dd>No entry matched. New or very small releases may be missing.</dd>
+  </dl>
 
-    <h2>Key Features</h2>
-    <ul>
-      <li><strong>Spotify integration</strong> &mdash; Seamless OAuth login with persistent session support.</li>
-      <li><strong>Smart matching</strong> &mdash; Progressive Discogs search with intelligent fallbacks to maximize hit rate.</li>
-      <li><strong>Vendor links</strong> &mdash; One-click search across HHV, JPC, Amazon, and custom vendors.</li>
-      <li><strong>Recent playlists</strong> &mdash; Pick up right where you left off with instant access to your last sessions.</li>
-      <li><strong>Curation tools</strong> &mdash; Fine-tune results manually for obscure or mismatched releases.</li>
-    </ul>
-
-    <h2>Technology</h2>
-    <div class="tech-stack">
-      <span class="tech-badge">JAVA</span>
-      <span class="tech-badge">SPOTIFY WEB API</span>
-      <span class="tech-badge">DISCOGS</span>
-      <span class="tech-badge">VANILLA JS</span>
-    </div>
-  </article>
+  <h2>Good to know</h2>
+  <p>Discogs limits how many requests an app can make each minute. Long playlists therefore fill in step by step. Results are saved, so the next visit is faster.</p>
+  <p>Shop links open a search on the shop's site. VinylMatch does not know whether a shop has the record in stock.</p>
+  <p>Spotify does not let this app open most of its own editorial playlists. Playlists made by people work.</p>
 </main>
 
 <script type="module" src="/dist/main.js"></script>

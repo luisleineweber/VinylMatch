@@ -45,7 +45,6 @@
 
 body {
     margin: 0;
-    padding: clamp(84px, 10vh, 102px) clamp(14px, 3.4vw, 36px) clamp(20px, 3vh, 32px);
     min-height: 100vh;
     background:
         repeating-linear-gradient(
@@ -73,30 +72,10 @@ body {
         linear-gradient(180deg, var(--cur-bg) 0%, var(--cur-bg-alt) 100%);
 }
 
-#header {
-    background: #0a0a0a;
-    border-bottom: clamp(3px, 0.5vw, 4px) solid var(--cur-accent);
-}
-
-#header .logo,
-#header .navigation a:not(.spotify-btn),
-#header .theme-toggle {
-    color: #ffffff;
-}
-
-:root[data-theme="dark"] #header {
-    background: #f5f5f0;
-}
-
-:root[data-theme="dark"] #header .logo,
-:root[data-theme="dark"] #header .navigation a:not(.spotify-btn),
-:root[data-theme="dark"] #header .theme-toggle {
-    color: #0a0a0a;
-}
-
 .curation-page {
     max-width: min(1320px, 96vw);
     margin: 0 auto;
+    padding: clamp(20px, 4vh, 36px) 0 32px;
     display: grid;
     gap: clamp(14px, 2.5vh, 24px);
 }
@@ -609,11 +588,8 @@ body {
 }
 
 @media (max-width: 860px) {
-    body {
-        padding: clamp(78px, 10vh, 90px) 12px 18px;
-    }
-
     .curation-page {
+        padding-inline: 12px;
         max-width: 100%;
         gap: 12px;
     }

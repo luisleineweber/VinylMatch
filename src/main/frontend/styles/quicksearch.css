@@ -1,19 +1,5 @@
 @import url('./quicksearch-detail.css');
 
-#header .quicksearch-open {
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md, 10px);
-    padding: 8px 10px;
-    min-height: 40px;
-    color: var(--text-primary);
-    background: var(--bg-secondary);
-    cursor: pointer;
-}
-
-#header .quicksearch-open:hover {
-    background: var(--accent-soft);
-}
-
 .qs-trigger-icon {
     display: none;
 }
