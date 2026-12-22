@@ -1,197 +1,134 @@
-/**
- * VinylMatch header (minimal, no gradients)
- * Uses design tokens from /styles/base.css when available.
- */
+/* The dark strip is the same on every page and in both themes. */
 
 #header {
-    position: fixed;
+    position: sticky;
     top: 0;
-    left: 0;
-    width: 100%;
-    height: 64px;
-    padding: 0 20px;
-    background: var(--bg-primary, #fafafa);
-    color: var(--text-primary, #312f2c);
+    z-index: 1000;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    z-index: 9999;
-    border-bottom: 1px solid var(--border-subtle, rgba(49, 47, 44, 0.1));
+    gap: 16px;
+    min-height: 64px;
+    padding: 0 clamp(16px, 3vw, 32px);
     box-sizing: border-box;
+    background: #0a0a0a;
+    color: #f5f5f0;
+    border-bottom: 4px solid #ff3300;
+    font-family: var(--font-body, system-ui);
 }
 
 .header-left {
     display: flex;
     align-items: center;
-    gap: 18px;
+    gap: 24px;
     min-width: 0;
 }
 
-.logo {
-    display: inline-flex;
-    align-items: center;
-    font-family: var(--font-display, system-ui);
-    font-size: 16px;
-    font-weight: 750;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    white-space: nowrap;
-    color: var(--text-primary, #312f2c);
+#header .logo {
+    color: #f5f5f0;
+    font-size: 18px;
+    font-weight: 850;
+    font-stretch: 125%;
+    letter-spacing: -0.01em;
+    line-height: 44px;
     text-decoration: none;
-    border-radius: 8px;
-    transition:
-        color 0.12s ease,
-        background 0.12s ease;
-}
-
-.logo:hover {
-    color: var(--text-primary, #312f2c);
-    background: var(--accent-soft, rgba(49, 47, 44, 0.08));
-}
-
-.logo:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    white-space: nowrap;
 }
 
 .navigation {
-    list-style: none;
-    margin: 0;
-    padding: 0;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
 }
 
-.navigation a,
-.navigation button {
-    font-family: var(--font-body, system-ui);
-    font-size: 13px;
-    font-weight: 650;
-}
-
-.navigation a:not(.spotify-btn) {
-    color: var(--text-secondary, rgba(49, 47, 44, 0.82));
-    text-decoration: none;
-    padding: 8px 10px;
-    border-radius: 10px;
-    border: 1px solid transparent;
-    transition:
-        background 0.12s ease,
-        color 0.12s ease,
-        border-color 0.12s ease;
-}
-
-.navigation a:not(.spotify-btn):hover {
-    background: var(--accent-soft, rgba(49, 47, 44, 0.08));
-    color: var(--text-primary, #312f2c);
-}
-
-.navigation a:not(.spotify-btn).active {
-    color: var(--text-primary, #312f2c);
-    border-color: var(--border-default, rgba(49, 47, 44, 0.16));
-}
-
-.navigation-right {
-    gap: 10px;
-}
-
-.theme-toggle {
-    appearance: none;
-    border: 1px solid var(--border-default, rgba(49, 47, 44, 0.16));
+#header .navigation a:not(.spotify-btn),
+#header .header-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 12px;
+    box-sizing: border-box;
+    border: 0;
+    border-radius: 4px;
     background: transparent;
-    color: var(--text-primary, #312f2c);
-    padding: 8px 10px;
-    border-radius: 10px;
+    color: #d2d2ca;
+    font: 600 14px/1 var(--font-body, system-ui);
+    text-decoration: none;
     cursor: pointer;
-    transition:
-        background 0.12s ease,
-        transform 0.12s ease;
 }
 
-.theme-toggle:hover {
-    background: var(--accent-soft, rgba(49, 47, 44, 0.08));
+#header .navigation a:not(.spotify-btn):hover,
+#header .header-button:hover {
+    background: #262624;
+    color: #ffffff;
 }
 
-.theme-toggle:active {
-    transform: translateY(0.5px);
+#header .navigation a:not(.spotify-btn).active {
+    color: #ffffff;
+    text-decoration: underline;
+    text-decoration-color: #ff3300;
+    text-decoration-thickness: 3px;
+    text-underline-offset: 6px;
 }
 
-.spotify-btn {
+#header :focus-visible {
+    outline: 2px solid #ff3300;
+    outline-offset: 2px;
+}
+
+#header .spotify-btn {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 10px 18px;
-    border-radius: 50px;
+    min-height: 40px;
+    margin-left: 8px;
+    padding: 0 16px;
+    box-sizing: border-box;
+    border-radius: 999px;
+    background: #1ed760;
+    color: #0a0a0a;
+    font: 700 14px/1 var(--font-body, system-ui);
     text-decoration: none;
-    font-family: "Inter", system-ui, sans-serif;
-    font-size: 13px;
-    font-weight: 600;
-    color: white;
-    background: linear-gradient(135deg, #1db954 0%, #1aa34a 100%);
-    transition: all 0.2s ease;
-    box-shadow: 0 4px 16px rgba(29, 185, 84, 0.3);
     white-space: nowrap;
 }
 
-#header .navigation a.spotify-btn,
-#header .navigation a.spotify-btn:visited {
-    color: #ffffff;
+#header .spotify-btn:hover {
+    background: #4be382;
+}
+
+#header .spotify-btn.logged-in {
+    background: #2f2f2c;
+    color: #f5f5f0;
+}
+
+#header .spotify-btn.logged-in:hover {
+    background: #45453f;
 }
 
 .spotify-logo {
+    flex-shrink: 0;
     width: 18px;
     height: 18px;
-    display: block;
     object-fit: contain;
-    flex-shrink: 0;
-}
-
-.spotify-btn:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 6px 20px rgba(29, 185, 84, 0.4);
-}
-
-#header .navigation a.spotify-btn:hover,
-#header .navigation a.spotify-btn:focus-visible {
-    color: #ffffff;
-}
-
-.spotify-btn.logged-in {
-    background: linear-gradient(135deg, #404040 0%, #2d2d2d 100%);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
-}
-
-#header .navigation a.spotify-btn.logged-in,
-#header .navigation a.spotify-btn.logged-in:visited {
-    color: #f5f5f5;
-}
-
-.spotify-btn.logged-in:hover {
-    background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
-    box-shadow: 0 6px 20px rgba(239, 68, 68, 0.4);
-}
-
-#header .navigation a.spotify-btn.logged-in:hover,
-#header .navigation a.spotify-btn.logged-in:focus-visible {
-    color: #ffffff;
 }
 
 .auth-status {
     position: absolute;
-    top: calc(100% + 8px);
-    right: 20px;
-    width: min(390px, calc(100vw - 28px));
+    top: calc(100% + 12px);
+    right: clamp(16px, 3vw, 32px);
+    width: min(390px, calc(100vw - 32px));
     margin: 0;
-    padding: 10px 12px;
+    padding: 12px 14px;
     box-sizing: border-box;
-    border: 1px solid var(--border-default, rgba(49, 47, 44, 0.16));
-    border-radius: 10px;
-    background: var(--bg-primary, #fafafa);
-    color: var(--text-primary, #312f2c);
-    box-shadow: 0 8px 24px rgba(49, 47, 44, 0.14);
-    font-family: var(--font-body, system-ui);
-    font-size: 13px;
+    border: 1px solid var(--border-default, #a9a9a0);
+    border-radius: 4px;
+    background: var(--bg-elevated, #ffffff);
+    color: var(--text-primary, #0a0a0a);
+    font-size: 14px;
     line-height: 1.4;
 }
 
@@ -200,109 +137,48 @@
 }
 
 .auth-status-success {
-    border-color: rgba(31, 122, 63, 0.45);
+    border-color: var(--status-success, #1f7a3f);
 }
 
 .auth-status-error {
-    border-color: rgba(178, 51, 51, 0.52);
+    border-color: var(--status-error, #b22222);
 }
 
-/* 640px — single row, slightly tighter, nav-left stays visible */
+/* Small screens: logo and login on the first row, everything else on the second. It scrolls with the page. */
 @media (max-width: 640px) {
     #header {
-        padding: 0 14px;
-        gap: 6px;
-    }
-
-    .header-left {
-        gap: 10px;
-    }
-
-    .logo {
-        font-size: 15px;
-        letter-spacing: 0.07em;
-    }
-
-    .navigation a,
-    .navigation button,
-    .theme-toggle,
-    .spotify-btn {
-        font-size: 12px;
-    }
-
-    .navigation a:not(.spotify-btn),
-    .theme-toggle {
-        padding: 7px 8px;
-    }
-
-    .spotify-btn {
-        padding: 8px 14px;
-        gap: 6px;
-    }
-
-    .navigation-left {
-        gap: 4px;
-    }
-
-    .navigation-right {
-        gap: 6px;
-    }
-}
-
-/* 600px — logo centered on row 1, all nav links together on row 2 */
-@media (max-width: 600px) {
-    #header {
-        height: auto;
-        min-height: 56px;
-        padding: 10px 12px;
+        position: relative;
         flex-wrap: wrap;
-        justify-content: center;
-        align-items: center;
-        row-gap: 6px;
+        justify-content: flex-start;
+        gap: 0 4px;
+        padding-block: 8px 4px;
     }
 
-    /* unwrap header-left so logo and nav-left become direct #header flex children */
-    .header-left {
+    .header-left,
+    .navigation {
         display: contents;
     }
 
-    /* row 1: logo alone, centered */
-    .logo {
+    #header .logo {
         order: 1;
-        width: 100%;
-        justify-content: center;
-        font-size: 14px;
-        padding-bottom: 2px;
+        margin-right: auto;
     }
 
-    /* row 2: nav-left and nav-right side by side, both share the divider line */
-    .navigation-left,
-    .navigation-right {
+    .navigation-right li:has(.spotify-btn) {
         order: 2;
-        gap: 4px;
-        flex-wrap: wrap;
-        justify-content: center;
-        padding-top: 6px;
-        border-top: 1px solid var(--border-subtle, rgba(49, 47, 44, 0.1));
     }
 
-    .navigation a,
-    .navigation button,
-    .theme-toggle,
-    .spotify-btn {
-        font-size: 12px;
+    #header::before {
+        content: "";
+        order: 3;
+        width: 100%;
     }
 
-    .navigation a:not(.spotify-btn),
-    .theme-toggle {
-        padding: 6px 8px;
+    .navigation li {
+        order: 4;
     }
 
-    .spotify-btn {
-        padding: 7px 12px;
-    }
-
-    .auth-status {
-        right: 14px;
+    #header .navigation-left li:nth-child(2) {
+        margin-left: -12px;
     }
 }

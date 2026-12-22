@@ -155,10 +155,6 @@ export function mergePlaylistChunk(id, chunk, existing) {
         target.pop();
     }
     base.tracks = target;
-    if (!base.hasMore && base.tracks.length < base.totalTracks) {
-        base.hasMore = true;
-        base.nextOffset = base.tracks.length;
-    }
     return base;
 }
 export function storePlaylistChunk(id, chunk, existing) {

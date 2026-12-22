@@ -1,0 +1,241 @@
+/* Start page: one field, then the playlists the user is likely to want. */
+@import url('./base.css');
+
+.start {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: clamp(40px, 8vw, 96px) clamp(16px, 3vw, 32px) 64px;
+}
+
+.start__hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(220px, 28vw, 360px);
+    align-items: center;
+    gap: clamp(32px, 6vw, 88px);
+}
+
+.start h1 {
+    max-width: 13ch;
+    font-size: clamp(40px, 6.6vw, 84px);
+    font-weight: 900;
+    font-stretch: 115%;
+    line-height: 0.95;
+    letter-spacing: -0.04em;
+    text-wrap: balance;
+}
+
+.start__lede {
+    max-width: 52ch;
+    margin-top: 20px;
+    font-size: 18px;
+    color: var(--text-secondary);
+}
+
+.start__form {
+    max-width: 680px;
+    margin-top: 32px;
+}
+
+.start__form label {
+    display: block;
+    margin-bottom: 8px;
+    font-weight: 700;
+}
+
+.start__field {
+    display: flex;
+    border: 2px solid var(--text-primary);
+    border-radius: var(--radius-lg);
+    background: var(--bg-card);
+}
+
+.start__field:focus-within {
+    outline: 3px solid var(--signal);
+    outline-offset: 2px;
+}
+
+.start__field input {
+    flex: 1;
+    min-width: 0;
+    min-height: 60px;
+    padding: 0 18px;
+    border: 0;
+    background: none;
+    font-size: 17px;
+    text-overflow: ellipsis;
+}
+
+.start__field input:focus {
+    box-shadow: none;
+    outline: none;
+}
+
+.start__field button {
+    margin: 6px;
+    padding: 0 22px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: var(--signal);
+    color: #0a0a0a;
+    font: 750 16px/1 var(--font-body);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.start__field button:hover {
+    background: var(--signal-hover);
+}
+
+.start__form .status-message {
+    min-height: 24px;
+    margin-top: 8px;
+    font-size: 15px;
+}
+
+/* Sleeve with the disc half out: the same sign the playlist page uses for "on vinyl". */
+.sleeve-sign {
+    position: relative;
+    width: 72%;
+    aspect-ratio: 1;
+}
+
+.sleeve-sign::before,
+.sleeve-sign::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+}
+
+.sleeve-sign::before {
+    inset: 2%;
+    border-radius: 50%;
+    background:
+        radial-gradient(circle, var(--bg-primary) 0 2%, var(--signal) 2.3% 17%, transparent 17.3%),
+        repeating-radial-gradient(circle, light-dark(#0a0a0a, #2c2c29) 0 4px, light-dark(#2e2e2b, #4a4a45) 4.5px 5px);
+    transform: translateX(38%);
+    animation: slide-out 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.sleeve-sign::after {
+    background: linear-gradient(var(--text-primary) 0 0) 0 100% / 100% 34% no-repeat, var(--signal);
+}
+
+@keyframes slide-out {
+    from { transform: none; }
+}
+
+.shelf {
+    margin-top: clamp(48px, 7vw, 88px);
+}
+
+.shelf__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border-default);
+}
+
+.shelf h2 {
+    font-size: 22px;
+    font-weight: 800;
+}
+
+.shelf__head input {
+    width: min(260px, 100%);
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 16px;
+}
+
+.shelf__list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+    gap: 4px 24px;
+    margin: 12px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.shelf__item {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px;
+    margin-inline: -8px;
+    border-radius: var(--radius-md);
+    text-decoration: none;
+}
+
+.shelf__item:hover {
+    background: var(--accent-soft);
+}
+
+.shelf__item img,
+.shelf__blank {
+    flex-shrink: 0;
+    width: 56px;
+    height: 56px;
+    object-fit: cover;
+    background: var(--bg-secondary);
+}
+
+.shelf__item span {
+    min-width: 0;
+}
+
+.shelf__name {
+    display: block;
+    overflow: hidden;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.shelf__meta,
+.shelf__note,
+.start__version {
+    font-size: 14px;
+    color: var(--text-muted);
+}
+
+.shelf__note {
+    margin-top: 12px;
+}
+
+.shelf__note:empty {
+    display: none;
+}
+
+.start__version {
+    margin-top: 64px;
+}
+
+@media (max-width: 760px) {
+    .start__hero {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .sleeve-sign {
+        display: none;
+    }
+}
+
+@media (max-width: 460px) {
+    .start__field {
+        display: block;
+    }
+
+    .start__field button {
+        width: calc(100% - 12px);
+        min-height: 48px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sleeve-sign::before {
+        animation: none;
+    }
+}

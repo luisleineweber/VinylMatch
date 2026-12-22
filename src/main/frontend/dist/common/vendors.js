@@ -5,6 +5,8 @@
  * optional custom vendor configuration via backend.
  */
 
+import { normalizeForSearch, recordArtist } from "./playlist-utils.js";
+
 // Default built-in vendors
 const DEFAULT_VENDORS = [
     {
@@ -112,21 +114,17 @@ export function setVendorEnabled(vendorId, enabled) {
  * Builds a search URL for a vendor.
  * 
  * @param {object} vendor - The vendor config
- * @param {object} track - Track data with artist, album, releaseYear
+ * @param {object} track - Track or record with artist and album
  * @returns {string|null} - The search URL or null if not possible
  */
 export function buildVendorUrl(vendor, track) {
     if (!vendor || !vendor.urlTemplate) return null;
 
-    const artist = normalizeForSearch(primaryArtist(track?.artist));
+    const artist = recordArtist(track);
     const album = normalizeForSearch(track?.album);
     
-    const queryParts = [artist, album].filter(Boolean);
-    if (track?.releaseYear) {
-        queryParts.push(String(track.releaseYear));
-    }
-    
-    const query = queryParts.join(" ").trim();
+    // Shops do not index the Spotify year, so adding it hides reissues.
+    const query = [artist, album].filter(Boolean).join(" ").trim();
     if (!query) return null;
 
     let encoded = encodeURIComponent(query);
@@ -176,34 +174,4 @@ export async function loadCustomVendors() {
         console.error("[Vendors] Could not load custom settings", e);
         return false;
     }
-}
-
-// =========================================================================
-// String normalization helpers (duplicated to avoid circular imports)
-// =========================================================================
-
-function normalizeForSearch(value) {
-    if (!value) return "";
-    return removeMarketingSuffix(stripBracketedContent(value.replace(/&/g, "and")));
-}
-
-function primaryArtist(artist) {
-    if (!artist) return "";
-    const tokens = artist.split(/\s*(?:,|;|\/|&|\+|\band\b|\s+(?:feat\.?|featuring|ft\.?|with|x)\s+)\s*/i);
-    const candidate = tokens[0]?.trim();
-    return (candidate && candidate.length ? candidate : artist).trim();
-}
-
-function stripBracketedContent(value) {
-    if (!value) return "";
-    return value
-        .replace(/\s*\([^)]*\)/g, "")
-        .replace(/\s*\[[^\]]*\]/g, "")
-        .replace(/\s*\{[^}]*\}/g, "")
-        .trim();
-}
-
-function removeMarketingSuffix(value) {
-    if (!value) return "";
-    return value.replace(/\s*-\s*(remaster(ed)?|deluxe|expanded|anniversary|edition|remix|reissue)\b.*$/i, "").trim();
 }

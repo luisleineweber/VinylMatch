@@ -6,7 +6,7 @@
 [![Java 21](https://img.shields.io/badge/Java-21-blue.svg)](https://openjdk.org/projects/jdk/21/)
 [![Runtime](https://img.shields.io/badge/runtime-java--jar-success.svg)](./pom.xml)
 
-VinylMatch is a lightweight web app + API that matches Spotify playlist tracks to their corresponding vinyl releases on Discogs (and optionally links out to other vinyl webstores).
+VinylMatch is a web app that shows which albums in a Spotify playlist are available on vinyl. It groups the songs into records, checks each record on Discogs, and links to shops.
 
 It's built for collectors, DJs, archivists, and anyone who wants to connect a digital playlist to physical releases without manually searching every record.
 
@@ -16,7 +16,9 @@ It's built for collectors, DJs, archivists, and anyone who wants to connect a di
 
 - Spotify OAuth login (hosted multi-user, session-cookie based)
 - Playlist import + track metadata extraction
-- Progressive Discogs matching with caching and safe fallbacks
+- One entry per album, with filters for records on vinyl, unclear matches, and records without vinyl
+- Discogs matching with caching and rate-limit handling
+- Copy the list of vinyl records as text
 - Optional Discogs user token/OAuth login (wishlist + library status)
 - Custom vendor links via `config/vendors.json`
 - Quicksearch popup for artists, albums and songs, with album details and artist releases
@@ -24,16 +26,15 @@ It's built for collectors, DJs, archivists, and anyone who wants to connect a di
 
 ## How It Works
 
-1. Log in with Spotify
-2. Paste a Spotify playlist URL (or 22-char playlist ID) and load it
-3. For each track, compute a match candidate (Discogs master/release)
-4. Display results and vendor links in the web UI
+1. Paste a Spotify playlist link. Private playlists need a Spotify login.
+2. VinylMatch loads all tracks and groups them by album.
+3. Each album is checked on Discogs. The page fills in while the checks run.
+4. Filter the records, open the Discogs offers or a shop search, or add a record to your wantlist.
 
-### Official Spotify Playlists
+### Official Spotify playlists
 
-- VinylMatch supports official/curated Spotify playlists when you paste a direct playlist URL (for example `https://open.spotify.com/playlist/...`).
-- Spotify does not provide a public API endpoint to browse/search all official playlists globally.
-- Because of this API limitation, official playlists must be opened via direct URL/ID instead of in-app browsing.
+Spotify blocks most of its own editorial playlists for apps like this one. VinylMatch then shows Spotify's
+restriction as an error. Playlists created by users work.
 
 ### Quicksearch
 
@@ -53,12 +54,29 @@ HHV, JPC, Amazon and custom vendors provide search links. The app does not check
 
 ## Matching Strategy (Discogs)
 
-The matching engine (`DiscogsService`) uses progressive passes:
+The question for each album is: does Discogs list a vinyl pressing with this artist and title?
+Discogs allows 60 requests per minute for one IP address, whatever account is used. More parallel requests or more
+logins do not raise that limit, so `DiscogsAlbumMatcher` puts up to 8 albums into one search:
 
-- Free-text search (artist + album)
-- Light/strict normalization to reduce noise (punctuation, formatting, etc.)
-- Structured search (master/release + optional year/track hints)
-- Fallback to a Discogs web search URL if API matching is unavailable or inconclusive
+1. Search vinyl for all albums of the group.
+2. Search all formats for the rest. This separates "exists, but not on vinyl" from "not on Discogs".
+3. A page holds 100 rows. When popular albums fill it, the others are asked again without them. An album that still
+   has no clear answer gets its own searches by artist and title.
+
+Titles are compared without edition notes, accents, and punctuation. Words such as "(Taylor's Version)" stay.
+
+| `matchType` | Meaning | Stored for |
+|---|---|---|
+| `EXACT_MASTER`, `EXACT_RELEASE` | Vinyl pressing found | 90 days |
+| `LIKELY_MATCH` | Vinyl found, but title or artist differs | 90 days |
+| `NO_VINYL` | Album found on other formats only | 14 days |
+| `SEARCH_ONLY` | Nothing matched | 14 days |
+| `UNAVAILABLE` | Discogs did not answer (limit or outage) | never |
+| `NOT_CONNECTED` | No Discogs credentials, so nothing was checked | never |
+
+`DiscogsRateGate` counts all Discogs requests of the server and lets the lookups of several users take turns. Two users who
+open the same playlist share the running lookups and the saved results. Several server instances behind one IP address do
+not share the count. The page waits and asks again for `UNAVAILABLE` albums.
 
 ## Run Locally
 
@@ -67,7 +85,7 @@ The matching engine (`DiscogsService`) uses progressive passes:
 - Java 21+
 - Maven 3.8+ (or use the bundled Maven in `./.tools/maven/...` on Windows)
 - Spotify API credentials (`SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`)
-- Optional: Discogs token (`DISCOGS_TOKEN`) for API matching; without it, the app falls back to Discogs web search links
+- Discogs token (`DISCOGS_TOKEN`) for matching; without it, users must connect their own Discogs account
 
 ### Setup
 
@@ -207,13 +225,13 @@ The server exposes REST endpoints under `/api/*`.
 | `/api/auth/login` | POST | Start Spotify OAuth flow |
 | `/api/auth/callback` | GET | OAuth callback handler |
 | `/api/auth/logout` | POST | End session |
-| `/api/playlist?id={playlist_id}` | GET | Playlist details + Discogs matches |
+| `/api/playlist?id={playlist_id}` | GET | Playlist details + stored Discogs matches |
 | `/api/user/playlists` | GET | Current user's playlists |
 | `/api/quicksearch?q={query}&type={all,artists,albums,songs}` | GET | Up to 20 Discogs search suggestions |
 | `/api/quicksearch/artist?id={artist_id}&page={page}` | GET | Artist details and paged main releases |
 | `/api/quicksearch/album?id={id}&kind={master,release}` | GET | Selected album, track list and Discogs offers |
-| `/api/discogs/search` | POST | Search Discogs by artist/album/year/track |
-| `/api/discogs/batch` | POST | Batch search for multiple tracks |
+| `/api/discogs/search` | POST | Check one album by artist, album, and optional year |
+| `/api/discogs/batch` | POST | Check several albums |
 | `/api/discogs/status` | GET | Discogs session status |
 | `/api/discogs/login` | POST | Discogs token login (per user) |
 | `/api/discogs/logout` | POST | Discogs logout |
@@ -233,7 +251,7 @@ The server exposes REST endpoints under `/api/*`.
 
 ## Notes
 
-- No Discogs token: matching falls back to Discogs web search URLs.
+- No Discogs token: the playlist page asks the user to connect Discogs.
 - Sessions require Redis in production and use in-memory storage only in development/test.
 
 Health endpoints have separate contracts: `/api/health/simple` and `/api/health/live` are non-blocking liveness probes, `/api/health/ready` checks required Redis/system readiness, and `/api/health/dependencies` returns a cached background snapshot of optional Spotify/Discogs reachability.

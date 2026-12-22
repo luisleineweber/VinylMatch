@@ -1,5 +1,7 @@
 package com.hctamlyniv.discogs;
 
+import com.hctamlyniv.discogs.model.DiscogsRef;
+
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -13,17 +15,17 @@ public final class DiscogsUrlUtils {
         return URLEncoder.encode(s, StandardCharsets.UTF_8);
     }
 
-    public static String buildWebSearchUrl(String artist, String album, Integer year) {
+    public static String buildWebSearchUrl(String artist, String album) {
         String a = artist == null ? "" : artist;
         String b = album == null ? "" : album;
         String q = (a + " " + b).trim();
-        StringBuilder sb = new StringBuilder("https://www.discogs.com/search/?q=")
-                .append(urlEncode(q))
-                .append("&type=all&sort=relevance");
-        if (year != null && year > 1900 && year < 2100) {
-            sb.append("&year=").append(year);
-        }
-        return sb.toString();
+        return "https://www.discogs.com/search/?q=" + urlEncode(q) + "&type=all";
+    }
+
+    /** Reads the master or release a Discogs page URL points to. */
+    public static Optional<DiscogsRef> parseRef(String url) {
+        return resolveReleaseIdFromUrl(url)
+                .map(id -> new DiscogsRef(url.toLowerCase().contains("/master/"), id));
     }
 
     public static String sanitizeDiscogsWebUrl(String url) {

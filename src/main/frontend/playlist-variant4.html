@@ -1,105 +1,103 @@
 <!DOCTYPE html>
-<html lang="en" data-playlist-variant="4">
+<html lang="en">
 <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>VinylMatch — Playlist</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Playlist – VinylMatch</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
 
-    <script src="/dist/theme-bootstrap.js"></script>
+  <script src="/dist/theme-bootstrap.js"></script>
 
-    <link rel="stylesheet" href="/common/header.css">
-    <link rel="stylesheet" href="/styles/playlist.css">
-    <link rel="stylesheet" href="/styles/playlist-variant4.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..900&display=swap">
+
+  <link rel="stylesheet" href="/common/header.css">
+  <link rel="stylesheet" href="/styles/record-page.css">
 </head>
 <body>
 <div id="header"></div>
 
-<div id="global-loading" class="loading-overlay hidden" role="alert" aria-live="assertive">
-    <div class="spinner" aria-hidden="true"></div>
-    <p id="global-loading-text">Loading playlist…</p>
-</div>
-
 <div class="sidebar-backdrop hidden" id="discogs-backdrop"></div>
 
 <div class="playlist-page">
-    <div class="playlist-layout">
-        <main class="playlist-main" aria-live="polite">
-            <div id="playlist-header"></div>
-
-            <div class="playlist-toolbar">
-                <button type="button"
-                        class="sidebar-toggle"
-                        id="discogs-toggle"
-                        aria-controls="discogs-sidebar"
-                        aria-expanded="false">
-                    Discogs
-                </button>
-                <div id="view-toggle" class="view-toggle" role="group" aria-label="View mode">
-                    <button type="button" class="view-toggle-btn" data-mode="list">List</button>
-                    <button type="button" class="view-toggle-btn" data-mode="grid">Grid</button>
-                </div>
-            </div>
-            <p id="playlist-status" class="status-message hidden" role="status" aria-live="polite"></p>
-
-            <div id="playlist" class="playlist-tracks">Loading…</div>
-
-            <div class="load-more-wrapper hidden" id="load-more-wrapper">
-                <button type="button" class="btn load-more" id="load-more">Load more</button>
-            </div>
-        </main>
-
-        <aside class="playlist-sidebar" id="discogs-sidebar" aria-label="Discogs">
-            <div class="discogs-sidebar-title">
-                <p class="eyebrow">Discogs</p>
-                <h2 id="discogs-heading">Wishlist &amp; Collection</h2>
-                <p class="muted">Sign in to show wishlist and library status.</p>
-            </div>
-
-            <div class="discogs-chip" id="discogs-status">Not connected</div>
-
-            <div class="discogs-sidebar-panels">
-                <div class="discogs-login" id="discogs-login">
-                    <div class="discogs-login__intro">
-                        <p class="eyebrow">Login</p>
-                        <p class="muted">Use a Discogs user token to enable wishlist and library status.</p>
-                        <button type="button" class="btn" id="discogs-oauth-connect">Connect with Discogs</button>
-                        <button type="button" class="btn ghost" id="discogs-popup">Open Discogs (help)</button>
-                    </div>
-
-                    <div class="discogs-token">
-                        <label for="discogs-token">Discogs user token</label>
-                        <div class="discogs-login__row">
-                            <input id="discogs-token" type="password" placeholder="e.g. DjYtMa..." autocomplete="off" />
-                            <button type="button" class="btn" id="discogs-connect">Connect</button>
-                        </div>
-                        <p class="hint">The token is stored locally in this browser on this device.</p>
-                    </div>
-                </div>
-
-                <div class="discogs-dashboard hidden" id="discogs-dashboard" aria-label="Discogs wishlist">
-                    <div class="discogs-summary">
-                        <div>
-                            <p class="eyebrow">Connected as</p>
-                            <h3 id="discogs-user"></h3>
-                        </div>
-                        <div class="discogs-actions">
-                            <button type="button" class="btn ghost" id="discogs-refresh">Refresh</button>
-                            <button type="button" class="btn danger" id="discogs-disconnect">Disconnect</button>
-                        </div>
-                    </div>
-
-                    <div class="discogs-wishlist">
-                        <div class="discogs-wishlist__header">
-                            <h4>Wishlist</h4>
-                            <p class="muted" id="discogs-wishlist-count"></p>
-                        </div>
-                        <div class="discogs-wishlist__grid" id="discogs-wishlist-grid"></div>
-                        <p class="muted" id="discogs-wishlist-empty">No wishlist loaded yet.</p>
-                    </div>
-                </div>
-            </div>
-        </aside>
+  <main class="playlist-main">
+    <div class="playlist-top">
+      <div id="playlist-header"></div>
+      <button type="button" class="btn ghost" id="discogs-toggle" aria-controls="discogs-sidebar" aria-expanded="false">Discogs account</button>
     </div>
+
+    <div class="record-toolbar" id="record-toolbar">
+      <div class="segmented segmented--filters" id="record-filters" role="group" aria-label="Show records">
+        <button type="button" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" data-filter="vinyl" aria-pressed="false">On vinyl</button>
+        <button type="button" data-filter="check" aria-pressed="false">To check</button>
+        <button type="button" data-filter="none" aria-pressed="false">No vinyl found</button>
+      </div>
+      <div class="record-toolbar__options">
+        <label class="hidden" id="hide-owned-option"><input type="checkbox" id="hide-owned" /> Hide records I own</label>
+        <label>Sort
+          <select id="record-sort">
+            <option value="playlist">Playlist order</option>
+            <option value="tracks">Most songs</option>
+            <option value="artist">Artist</option>
+          </select>
+        </label>
+        <div class="segmented" id="view-toggle" role="group" aria-label="Layout">
+          <button type="button" data-mode="list">List</button>
+          <button type="button" data-mode="grid">Grid</button>
+        </div>
+        <button type="button" class="btn ghost" id="copy-list" disabled>Copy vinyl list</button>
+      </div>
+    </div>
+
+    <div class="match-progress hidden" id="match-progress"></div>
+    <p id="playlist-status" class="status-message hidden" role="status"></p>
+
+    <ol id="playlist" class="records"></ol>
+  </main>
+
+  <aside class="playlist-sidebar" id="discogs-sidebar" aria-labelledby="discogs-heading">
+    <div class="panel-head">
+      <h2 id="discogs-heading">Discogs</h2>
+      <button type="button" class="btn ghost" id="discogs-close">Close</button>
+    </div>
+    <p class="discogs-chip" id="discogs-status">Not connected</p>
+
+    <div class="discogs-login" id="discogs-login">
+      <p>Connect your account to see which records you own and to add records to your wantlist.</p>
+      <button type="button" class="btn" id="discogs-oauth-connect">Connect with Discogs</button>
+      <div class="discogs-token">
+        <label for="discogs-token">Use a personal token</label>
+        <div class="discogs-login__row">
+          <input id="discogs-token" type="password" autocomplete="off" />
+          <button type="button" class="btn" id="discogs-connect">Connect</button>
+        </div>
+        <p class="hint">The token is sent to this VinylMatch server, which uses it to ask Discogs. It is also saved in this browser until you disconnect.</p>
+        <button type="button" class="action" id="discogs-popup">Create a token on Discogs</button>
+      </div>
+    </div>
+
+    <div class="discogs-dashboard hidden" id="discogs-dashboard">
+      <p>Signed in as <strong id="discogs-user"></strong></p>
+      <div class="discogs-actions">
+        <button type="button" class="btn ghost" id="discogs-refresh">Refresh wantlist</button>
+        <button type="button" class="btn ghost" id="discogs-disconnect">Disconnect</button>
+      </div>
+      <section aria-labelledby="wantlist-heading">
+        <div class="discogs-wishlist__header">
+          <h3 id="wantlist-heading">Wantlist</h3>
+          <span class="muted" id="discogs-wishlist-count"></span>
+        </div>
+        <div id="discogs-wishlist-grid"></div>
+        <p class="muted" id="discogs-wishlist-empty">Loading…</p>
+        <div class="discogs-pager">
+          <button type="button" class="btn ghost" id="discogs-wishlist-prev" disabled>Previous</button>
+          <button type="button" class="btn ghost" id="discogs-wishlist-next" disabled>Next</button>
+        </div>
+      </section>
+    </div>
+  </aside>
 </div>
 
 <script type="module" src="/dist/main.js"></script>

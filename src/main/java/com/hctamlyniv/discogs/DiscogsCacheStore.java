@@ -11,11 +11,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -31,6 +33,7 @@ public class DiscogsCacheStore {
     private final Map<String, DiscogsMatch> albumCache = new ConcurrentHashMap<>();
     private final Map<String, DiscogsMatch> barcodeCache = new ConcurrentHashMap<>();
     private final Map<String, CuratedLink> curatedLinks = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<DiscogsMatch>> runningLookups = new ConcurrentHashMap<>();
     private final ReentrantLock persistenceLock = new ReentrantLock();
 
     public DiscogsCacheStore(ObjectMapper mapper) {
@@ -51,10 +54,6 @@ public class DiscogsCacheStore {
 
     public String buildCacheKey(String artist, String album, Integer releaseYear) {
         return (artist == null ? "" : artist) + "|" + (album == null ? "" : album) + "|" + (releaseYear == null ? "" : releaseYear);
-    }
-
-    public Optional<String> peekCachedUri(String artist, String album, Integer releaseYear, String barcode) {
-        return peekCachedMatch(artist, album, releaseYear, barcode).map(DiscogsMatch::url);
     }
 
     public Optional<DiscogsMatch> peekCachedMatch(String artist, String album, Integer releaseYear, String barcode) {
@@ -85,11 +84,18 @@ public class DiscogsCacheStore {
         return Optional.empty();
     }
 
-    public void rememberResult(String cacheKey, String url, String barcode) {
-        rememberResult(cacheKey, DiscogsMatch.legacyCache(url), barcode);
+    /** Lookups in progress by cache key, so that two users who open the same playlist cause one Discogs search. */
+    public Map<String, CompletableFuture<DiscogsMatch>> runningLookups() {
+        return runningLookups;
     }
 
     public void rememberResult(String cacheKey, DiscogsMatch match, String barcode) {
+        putResult(cacheKey, match, barcode);
+        persistAlbumCache();
+    }
+
+    /** Keeps the result in memory. Call {@link #persistAlbumCache()} after the last one. */
+    public void putResult(String cacheKey, DiscogsMatch match, String barcode) {
         if (match == null) {
             return;
         }
@@ -98,21 +104,13 @@ public class DiscogsCacheStore {
         if (safeUrl == null) {
             return;
         }
-        DiscogsMatch safeMatch = new DiscogsMatch(
-                safeUrl,
-                match.matchType(),
-                match.confidence(),
-                match.source(),
-                match.reason(),
-                match.vinylFormatConfirmed()
-        );
+        DiscogsMatch safeMatch = match.withUrl(safeUrl);
         if (cacheKey != null && !cacheKey.isBlank()) {
             albumCache.put(cacheKey, safeMatch);
         }
         if (barcode != null && !barcode.isBlank()) {
             barcodeCache.put(barcode, safeMatch);
         }
-        persistAlbumCache();
     }
 
     public CuratedLink saveCuratedLink(String cacheKey, String artist, String album, Integer releaseYear, String trackTitle, String barcode, String url, String thumb) {
@@ -135,14 +133,7 @@ public class DiscogsCacheStore {
                 "manual"
         );
         curatedLinks.put(cacheKey, link);
-        rememberResult(cacheKey, new DiscogsMatch(
-                safeUrl,
-                safeUrl.toLowerCase().contains("/master/") ? "EXACT_MASTER" : "EXACT_RELEASE",
-                "HIGH",
-                "MANUAL_CURATION",
-                "A VinylMatch curator selected this Discogs entry.",
-                false
-        ), barcode);
+        rememberResult(cacheKey, DiscogsMatch.curated(safeUrl), barcode);
         persistCuratedLinks();
         return link;
     }
@@ -210,14 +201,7 @@ public class DiscogsCacheStore {
                     CuratedLink link = new CuratedLink(cacheKey, artist, album, year, trackTitle, barcode, url, thumb, collectedAt, source);
                     curatedLinks.put(cacheKey, link);
                     if (cacheKey != null && url != null && !url.isBlank()) {
-                        albumCache.put(cacheKey, new DiscogsMatch(
-                                url,
-                                url.toLowerCase().contains("/master/") ? "EXACT_MASTER" : "EXACT_RELEASE",
-                                "HIGH",
-                                "MANUAL_CURATION",
-                                "A VinylMatch curator selected this Discogs entry.",
-                                false
-                        ));
+                        albumCache.put(cacheKey, DiscogsMatch.curated(url));
                     }
                     if (barcode != null && !barcode.isBlank() && url != null && !url.isBlank()) {
                         barcodeCache.put(barcode, albumCache.get(cacheKey));
@@ -229,7 +213,7 @@ public class DiscogsCacheStore {
         }
     }
 
-    private void persistAlbumCache() {
+    public void persistAlbumCache() {
         persistenceLock.lock();
         try {
             Files.createDirectories(cacheDir);
@@ -237,7 +221,7 @@ public class DiscogsCacheStore {
             payload.put("updatedAt", Instant.now().toString());
             payload.put("entries", new HashMap<>(albumCache));
             payload.put("barcodes", new HashMap<>(barcodeCache));
-            mapper.writerWithDefaultPrettyPrinter().writeValue(cacheFile.toFile(), payload);
+            writeAtomically(cacheFile, payload);
         } catch (IOException e) {
             log.warn("Failed to persist Discogs cache: {}", e.getMessage());
         } finally {
@@ -252,12 +236,19 @@ public class DiscogsCacheStore {
             Map<String, Object> payload = new HashMap<>();
             payload.put("updatedAt", Instant.now().toString());
             payload.put("links", new HashMap<>(curatedLinks));
-            mapper.writerWithDefaultPrettyPrinter().writeValue(curatedLinksFile.toFile(), payload);
+            writeAtomically(curatedLinksFile, payload);
         } catch (IOException e) {
             log.warn("Failed to persist curated Discogs links: {}", e.getMessage());
         } finally {
             persistenceLock.unlock();
         }
+    }
+
+    /** A crash during the write must not leave a half-written cache file. */
+    private void writeAtomically(Path target, Object payload) throws IOException {
+        Path temp = target.resolveSibling(target.getFileName() + ".tmp");
+        mapper.writeValue(temp.toFile(), payload);
+        Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
     }
 
     private static String optText(JsonNode node, String field) {

@@ -16,6 +16,8 @@ public class TrackData {
     private final DiscogsMatch discogsMatch;
     private final String barcode;
     private final String coverUrl;
+    private final String albumArtist;
+    private final String albumType;
 
     @JsonCreator
     public TrackData(@JsonProperty("spotifyTrackId") String spotifyTrackId,
@@ -27,7 +29,9 @@ public class TrackData {
                      @JsonProperty("discogsAlbumUrl") String discogsAlbumUrl,
                      @JsonProperty("discogsMatch") DiscogsMatch discogsMatch,
                      @JsonProperty("barcode") String barcode,
-                     @JsonProperty("coverUrl") String coverUrl) {
+                     @JsonProperty("coverUrl") String coverUrl,
+                     @JsonProperty("albumArtist") String albumArtist,
+                     @JsonProperty("albumType") String albumType) {
         this.spotifyTrackId = (spotifyTrackId != null && !spotifyTrackId.isBlank()) ? spotifyTrackId : null;
         this.trackName = (trackName != null && !trackName.isBlank()) ? trackName : "Unknown";
         this.artist = (artist != null && !artist.isBlank()) ? artist : "Unknown";
@@ -38,6 +42,15 @@ public class TrackData {
         this.discogsMatch = discogsMatch;
         this.barcode = barcode;
         this.coverUrl = coverUrl;
+        this.albumArtist = albumArtist;
+        this.albumType = albumType;
+    }
+
+    /** For callers without Spotify album details. */
+    public TrackData(String spotifyTrackId, String trackName, String artist, String album, Integer releaseYear,
+                     String albumUrl, String discogsAlbumUrl, DiscogsMatch discogsMatch, String barcode, String coverUrl) {
+        this(spotifyTrackId, trackName, artist, album, releaseYear, albumUrl, discogsAlbumUrl, discogsMatch,
+                barcode, coverUrl, null, null);
     }
 
     public TrackData(String spotifyTrackId,
@@ -49,7 +62,7 @@ public class TrackData {
                      String discogsAlbumUrl,
                      String barcode,
                      String coverUrl) {
-        this(spotifyTrackId, trackName, artist, album, releaseYear, albumUrl, discogsAlbumUrl, null, barcode, coverUrl);
+        this(spotifyTrackId, trackName, artist, album, releaseYear, albumUrl, discogsAlbumUrl, null, barcode, coverUrl, null, null);
     }
 
     public String getTrackName() {
@@ -74,6 +87,15 @@ public class TrackData {
 
     public Integer getReleaseYear() {
         return releaseYear;
+    }
+
+    public String getAlbumArtist() {
+        return albumArtist;
+    }
+
+    /** Spotify album type: "album", "single" or "compilation". */
+    public String getAlbumType() {
+        return albumType;
     }
 
     public String getCoverUrl() {

@@ -1,81 +1,85 @@
-const PLACEHOLDER_YEAR = "";
+/** Text and album helpers shared by the playlist page, the shop links, and the curation page. */
+
+const EDITION_WORDS = "deluxe|expanded|remaster(?:ed)?|anniversary|edition|reissue|bonus|explicit|mono|stereo|special|collector'?s";
+const NOISE_BRACKETS = new RegExp(
+    `\\s*[([{](?:(?:feat\\.?|ft\\.?|featuring|with)\\s[^)\\]}]*|(?:original|music from)\\b[^)\\]}]*|[^)\\]}]*\\b(?:${EDITION_WORDS})\\b[^)\\]}]*)[)\\]}]`,
+    "gi");
+const NOISE_SUFFIX = new RegExp(`\\s+-\\s+[^-]*\\b(?:${EDITION_WORDS}|single|ep)\\b.*$`, "i");
+
 function normalize(value) {
     return (value || "").toString().trim().toLowerCase();
 }
-function stripBracketedContent(value) {
-    if (!value)
-        return "";
-    return value
-        .replace(/\s*\([^)]*\)/g, "")
-        .replace(/\s*\[[^\]]*\]/g, "")
-        .replace(/\s*\{[^}]*\}/g, "")
-        .trim();
-}
-function removeMarketingSuffix(value) {
-    if (!value)
-        return "";
-    return value.replace(/\s*-\s*(remaster(ed)?|deluxe|expanded|anniversary|edition|remix|reissue)\b.*$/i, "").trim();
-}
+
+/**
+ * Returns the first name of a Spotify artist list. Spotify joins artists with commas only,
+ * so "&", "and" and "/" belong to names such as "Simon & Garfunkel" or "AC/DC".
+ */
 function primaryArtist(artist) {
     if (!artist)
         return "";
-    const tokens = artist.split(/\s*(?:,|;|\/|&|\+|\band\b|\s+(?:feat\.?|featuring|ft\.?|with|x)\s+)\s*/i);
-    const candidate = tokens[0]?.trim();
-    return (candidate && candidate.length ? candidate : artist).trim();
+    const first = artist.replace(/\s+(?:feat\.?|featuring|ft\.?)\s+.*$/i, "").split(/\s*[,;]\s+/)[0].trim();
+    return first || artist.trim();
 }
+
+/** The artist a record is filed under. Playlists saved before albumArtist existed fall back to the track artist. */
+function recordArtist(track) {
+    return track?.albumArtist || primaryArtist(track?.artist);
+}
+
+/** Removes edition notes and guest credits, but keeps title words such as "(Taylor's Version)". */
 function normalizeForSearch(value) {
     if (!value)
         return "";
-    return removeMarketingSuffix(stripBracketedContent(value.replace(/&/g, "and")));
+    const core = value.replace(NOISE_BRACKETS, "").replace(NOISE_SUFFIX, "").replace(/\s+/g, " ").trim();
+    return core || value.trim();
 }
+
 function buildAlbumKey(track) {
-    const artist = primaryArtist(track?.artist) || track?.artist || "";
-    const album = track?.album || "";
-    const year = typeof track?.releaseYear === "number" ? track.releaseYear : PLACEHOLDER_YEAR;
-    return `${normalize(normalizeForSearch(artist))}|${normalize(normalizeForSearch(album))}|${year ?? PLACEHOLDER_YEAR}`;
+    const year = typeof track?.releaseYear === "number" ? track.releaseYear : "";
+    return `${normalize(recordArtist(track))}|${normalize(normalizeForSearch(track?.album))}|${year}`;
 }
-function detectMissingLinks(track) {
-    const missing = [];
-    if (!track?.discogsAlbumUrl)
-        missing.push("Discogs");
-    if (!track?.hhvUrl)
-        missing.push("HHV");
-    if (!track?.jpcUrl)
-        missing.push("JPC");
-    if (!track?.amazonUrl)
-        missing.push("Amazon");
-    return missing;
-}
-function buildCurationQueue(tracks, options = {}) {
-    const missingOnly = options.missingOnly !== false;
+
+/** Lists each album once. Albums without a Discogs link come first. */
+function buildCurationQueue(tracks) {
     if (!Array.isArray(tracks))
         return [];
-    const seen = new Set();
-    const queue = [];
+    const queue = new Map();
     for (const track of tracks) {
         if (!track?.album)
             continue;
         const key = buildAlbumKey(track);
-        if (seen.has(key))
+        if (queue.has(key))
             continue;
-        const missing = detectMissingLinks(track);
-        if (missingOnly && !missing.length)
-            continue;
-        seen.add(key);
-        queue.push({
-            artist: primaryArtist(track.artist) || track.artist,
+        queue.set(key, {
+            artist: recordArtist(track),
             album: track.album,
             releaseYear: typeof track.releaseYear === "number" ? track.releaseYear : null,
             trackName: track.trackName,
             coverUrl: track.coverUrl,
             discogsAlbumUrl: track.discogsAlbumUrl,
-            missing,
+            missing: track.discogsAlbumUrl ? [] : ["Discogs"],
         });
     }
-    return queue.sort((a, b) => {
-        const aWeight = a.discogsAlbumUrl ? 1 : 0;
-        const bWeight = b.discogsAlbumUrl ? 1 : 0;
-        return aWeight - bWeight;
-    });
+    return [...queue.values()].sort((a, b) => Number(Boolean(a.discogsAlbumUrl)) - Number(Boolean(b.discogsAlbumUrl)));
 }
-export { buildAlbumKey, buildCurationQueue, detectMissingLinks, normalizeForSearch, primaryArtist };
+
+/** Reads the playlist ID from a Spotify link, a spotify: URI, or a bare ID. */
+function getPlaylistIdFromUrl(value) {
+    const text = (value || "").trim();
+    const direct = /^(?:spotify:playlist:)?([A-Za-z0-9]{22})$/.exec(text);
+    if (direct)
+        return direct[1];
+    try {
+        const parsed = new URL(/^(?:open|play)\.spotify\.com\//i.test(text) ? `https://${text}` : text);
+        const host = parsed.hostname.toLowerCase();
+        if (!/^https?:$/.test(parsed.protocol) || !(host === "spotify.com" || host.endsWith(".spotify.com")))
+            return null;
+        // Shared links can carry a language prefix: /intl-de/playlist/…
+        return /^\/(?:intl-[a-z-]+\/)?playlist\/([A-Za-z0-9]{22})\/?$/i.exec(parsed.pathname)?.[1] ?? null;
+    }
+    catch (_a) {
+        return null;
+    }
+}
+
+export { buildAlbumKey, buildCurationQueue, getPlaylistIdFromUrl, normalizeForSearch, primaryArtist, recordArtist };

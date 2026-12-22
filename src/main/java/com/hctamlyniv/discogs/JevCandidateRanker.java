@@ -230,7 +230,7 @@ public final class JevCandidateRanker {
     }
 
     private static String normalized(String value) {
-        return DiscogsNormalizer.normalizeTitleLevel(value, DiscogsNormalizer.NormLevel.LIGHT).toLowerCase();
+        return DiscogsNormalizer.compareKey(value);
     }
 
     private static Ranking invalid(List<CurationCandidate> original) {

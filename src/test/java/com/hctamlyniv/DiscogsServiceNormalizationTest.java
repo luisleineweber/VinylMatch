@@ -29,22 +29,6 @@ class DiscogsServiceNormalizationTest {
     }
 
     @Test
-    @DisplayName("peekCachedUri returns empty when cache is empty")
-    void peekCachedUriReturnsEmptyWhenCacheEmpty() {
-        Optional<String> result = service.peekCachedUri("AC/DC", "Back In Black", 1980, null);
-        assertTrue(result.isEmpty(), "Should return empty when cache has no entry");
-    }
-
-    @Test
-    @DisplayName("findAlbumUri returns empty when no token configured")
-    void findAlbumUriReturnsEmptyWithoutToken() {
-        Optional<String> result = service.findAlbumUri("AC/DC", "Back In Black", 1980);
-        // Without token, should return empty (or web search fallback in some cases)
-        // The behavior depends on implementation, but it should not throw
-        assertNotNull(result);
-    }
-
-    @Test
     @DisplayName("Service can be instantiated with null token")
     void serviceCanBeInstantiatedWithNullToken() {
         DiscogsService svc = new DiscogsService(null, null);
@@ -61,7 +45,7 @@ class DiscogsServiceNormalizationTest {
     @Test
     @DisplayName("Curation candidates returns empty list without token")
     void fetchCurationCandidatesReturnsEmptyWithoutToken() throws Exception {
-        var candidates = service.fetchCurationCandidates("AC/DC", "Back In Black", 1980, null, 5);
+        var candidates = service.fetchCurationCandidates("AC/DC", "Back In Black", 5);
         assertTrue(candidates.isEmpty(), "Should return empty list without token");
     }
 
